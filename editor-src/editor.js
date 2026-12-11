@@ -1,0 +1,652 @@
+// Live Preview editor for the Notes viewer (Obsidian-style).
+// Markdown is rendered in place; the line(s) holding the cursor show their raw syntax so you can edit them.
+// Build with `npm run build` -> ../lib/editor.js (exposes window.MdEditor.createEditor).
+import { EditorState, EditorSelection, StateField, StateEffect, Compartment, Prec } from '@codemirror/state';
+import { EditorView, Decoration, WidgetType, keymap, drawSelection, dropCursor } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { search, searchKeymap } from '@codemirror/search';
+import { tags as t } from '@lezer/highlight';
+
+let H = {}; // hooks supplied by the page (rendering, link resolution, navigation)
+
+/* ---------------- widgets ---------------- */
+class DomWidget extends WidgetType {
+  // key decides when an existing DOM node can be reused (avoids images flickering while typing)
+  constructor(key, build, reveal = false) { super(); this.key = key; this.build = build; this.reveal = reveal; }
+  eq(o) { return o.key === this.key; }
+  toDOM(view) {
+    const el = this.build();
+    if (this.reveal) el.addEventListener('mousedown', e => {
+      if (e.target.closest('a, input, button, summary')) return;
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtDOM(el) } }); view.focus();
+    });
+    return el;
+  }
+  ignoreEvent() { return true; }
+}
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+
+class CheckboxWidget extends WidgetType {
+  constructor(checked) { super(); this.checked = checked; }
+  eq(o) { return o.checked === this.checked; }
+  toDOM(view) {
+    // the widget covers "- [ ] ", so find the character inside the brackets
+    const wrap = el('span', 'cm-task-wrap'); const box = el('input', 'cm-task-checkbox'); box.type = 'checkbox'; box.checked = this.checked;
+    wrap.appendChild(box);
+    wrap.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const start = view.posAtDOM(wrap); const line = view.state.doc.lineAt(start);
+      const i = line.text.indexOf('[', start - line.from); if (i < 0) return;
+      const pos = line.from + i + 1; const ch = view.state.doc.sliceString(pos, pos + 1);
+      view.dispatch({ changes: { from: pos, to: pos + 1, insert: ch === ' ' ? 'x' : ' ' } });
+    });
+    return wrap;
+  }
+  ignoreEvent() { return true; }
+}
+class TextWidget extends WidgetType {
+  constructor(text, cls) { super(); this.text = text; this.cls = cls; }
+  eq(o) { return o.text === this.text && o.cls === this.cls; }
+  toDOM() { const s = el('span', this.cls); s.textContent = this.text; return s; }
+}
+class TitleWidget extends WidgetType {
+  constructor(title) { super(); this.title = title; }
+  eq(o) { return o.title === this.title; }
+  toDOM() { const d = el('div', 'inline-title cm-inline-title'); d.textContent = this.title; return d; }
+  ignoreEvent() { return true; }
+}
+
+/* ---------------- callout colours ---------------- */
+const CALLOUT = {
+  note: '68,138,255', info: '68,138,255', todo: '68,138,255', abstract: '0,191,188', summary: '0,191,188', tldr: '0,191,188',
+  tip: '0,191,188', hint: '0,191,188', important: '0,191,188', success: '8,185,78', check: '8,185,78', done: '8,185,78',
+  question: '236,117,0', help: '236,117,0', faq: '236,117,0', warning: '236,117,0', caution: '236,117,0', attention: '236,117,0',
+  failure: '233,49,71', fail: '233,49,71', missing: '233,49,71', danger: '233,49,71', error: '233,49,71', bug: '233,49,71',
+  example: '120,82,238', quote: '158,158,158', cite: '158,158,158',
+};
+
+/* ---------------- tables: an editable grid (like a small spreadsheet) ----------------
+   The table stays Markdown in the file. Each cell is edited on its own; every keystroke rewrites the table's
+   Markdown (neatly padded), so undo, autosave and other apps all see ordinary Markdown. */
+const splitRow = line => {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells = []; let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') { cur += '\\|'; i++; continue; }
+    if (s[i] === '|') { cells.push(cur.trim()); cur = ''; continue; }
+    cur += s[i];
+  }
+  cells.push(cur.trim());
+  return cells;
+};
+export function parseTable(src) {
+  const lines = src.split('\n'); const indent = /^[ \t]*/.exec(lines[0])[0];
+  const rows = [splitRow(lines[0]), ...lines.slice(2).filter(l => l.trim()).map(splitRow)];
+  const n = Math.max(...rows.map(r => r.length));
+  for (const r of rows) while (r.length < n) r.push('');
+  const align = splitRow(lines[1] || '').map(c => { const l = c.startsWith(':'), r = c.endsWith(':'); return l && r ? 'center' : r ? 'right' : l ? 'left' : ''; });
+  while (align.length < n) align.push(''); align.length = n;
+  return { rows, align, indent };
+}
+export function serializeTable({ rows, align, indent = '' }) {
+  const n = rows[0].length; const w = [];
+  for (let c = 0; c < n; c++) w[c] = Math.max(3, ...rows.map(r => r[c].length));
+  const line = cells => indent + '| ' + cells.map((x, c) => x.padEnd(w[c])).join(' | ') + ' |';
+  const sep = indent + '| ' + align.map((a, c) => a === 'center' ? ':' + '-'.repeat(w[c] - 2) + ':' : a === 'right' ? '-'.repeat(w[c] - 1) + ':' : a === 'left' ? ':' + '-'.repeat(w[c] - 1) : '-'.repeat(w[c])).join(' | ') + ' |';
+  return [line(rows[0]), sep, ...rows.slice(1).map(line)].join('\n');
+}
+const cellToEdit = s => s.replace(/\\\|/g, '|');                       // what you type
+const cellToMd = s => s.replace(/\r?\n/g, ' ').replace(/(?<!\\)\|/g, '\\|'); // what's stored
+
+class TableWidget extends WidgetType {
+  constructor(src) { super(); this.src = src; }
+  eq(o) { return o.src === this.src; }
+  toDOM(view) { const w = el('div', 'cm-table-widget cm-grid-widget'); w._src = this.src; drawTable(w, view); return w; }
+  updateDOM(dom, view) {
+    if (!dom.classList.contains('cm-grid-widget')) return false;
+    const ours = dom._src === this.src; dom._src = this.src;
+    if (!(ours && dom._editing)) drawTable(dom, view); // keep the cell you're typing in; redraw for any other change (undo, etc.)
+    return true;
+  }
+  ignoreEvent() { return true; }
+}
+
+const tableKey = T => T.rows[0].map(cellToEdit).join('|');
+function cellBox(wrap, r, c) { return wrap.querySelector(`[data-r="${r}"][data-c="${c}"] > .cell`); }
+function showCell(box, text) {
+  box.replaceChildren();
+  if (text && H.renderInline) H.renderInline(box, text); else box.textContent = text;
+}
+function drawTable(wrap, view) {
+  const T = parseTable(wrap._src); wrap._t = T; wrap._editing = false;
+  const widths = (H.tableWidths && H.tableWidths(tableKey(T))) || {};
+  const table = el('table', 'cm-grid');
+  T.rows.forEach((row, r) => {
+    const tr = el('tr');
+    row.forEach((text, c) => {
+      const td = el(r === 0 ? 'th' : 'td'); td.dataset.r = r; td.dataset.c = c;
+      if (T.align[c]) td.style.textAlign = T.align[c];
+      const box = el('div', 'cell'); if (widths[c]) { box.style.width = widths[c] + 'px'; box.style.maxWidth = 'none'; }
+      showCell(box, text); td.appendChild(box);
+      if (r === 0) { const h = el('div', 'col-resize'); h.title = 'Drag to resize · double-click to reset'; td.appendChild(h); }
+      tr.appendChild(td);
+    });
+    table.appendChild(tr);
+  });
+  const addCol = el('button', 'tbl-add tbl-add-col'); addCol.textContent = '+'; addCol.title = 'Add column';
+  const addRow = el('button', 'tbl-add tbl-add-row'); addRow.textContent = '+'; addRow.title = 'Add row';
+  const flex = el('div', 'cm-table-flex'); flex.append(table, addCol);
+  const scroll = el('div', 'cm-table-scroll'); scroll.append(flex, addRow);
+  wrap.replaceChildren(scroll);
+  if (!wrap._wired) { wrap._wired = true; wireTable(wrap, view); }
+}
+function commitTable(wrap, view) {
+  const src = serializeTable(wrap._t); if (src === wrap._src) return true;
+  let from; try { from = view.posAtDOM(wrap); } catch { return false; }
+  const old = wrap._src;
+  if (view.state.doc.sliceString(from, from + old.length) !== old) { drawTable(wrap, view); return false; }
+  wrap._src = src;
+  view.dispatch({ changes: { from, to: from + old.length, insert: src }, userEvent: 'input.type' });
+  return true;
+}
+function editCell(wrap, r, c, select = false) {
+  const box = cellBox(wrap, r, c); if (!box) return;
+  wrap._editing = true;
+  box.classList.add('editing'); box.contentEditable = 'plaintext-only'; box.spellcheck = true;
+  box.textContent = cellToEdit(wrap._t.rows[r][c]);
+  box.focus();
+  const sel = getSelection(); const rg = document.createRange(); rg.selectNodeContents(box); if (!select) rg.collapse(false);
+  sel.removeAllRanges(); sel.addRange(rg);
+  box.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function leaveTable(wrap, view, before) {
+  let from; try { from = view.posAtDOM(wrap); } catch { return; }
+  const doc = view.state.doc; const end = from + wrap._src.length;
+  if (before) view.dispatch({ selection: { anchor: Math.max(0, from - 1) }, scrollIntoView: true });
+  else if (end >= doc.length) view.dispatch({ changes: { from: end, insert: '\n' }, selection: { anchor: end + 1 }, scrollIntoView: true });
+  else view.dispatch({ selection: { anchor: end + 1 }, scrollIntoView: true });
+  view.focus();
+}
+function changeTable(wrap, view, fn, focus) {
+  fn(wrap._t); wrap._editing = false;
+  commitTable(wrap, view); drawTable(wrap, view);
+  if (focus) editCell(wrap, focus[0], focus[1]);
+}
+function deleteTable(wrap, view) {
+  let from; try { from = view.posAtDOM(wrap); } catch { return; }
+  const doc = view.state.doc; const to = Math.min(doc.length, from + wrap._src.length + 1);
+  view.dispatch({ changes: { from, to } }); view.focus();
+}
+function tableMenu(wrap, view, r, c, x, y) {
+  const T = wrap._t, n = T.rows[0].length;
+  const blankRow = () => Array(T.rows[0].length).fill('');
+  const items = [
+    { label: 'Insert row above', action: () => changeTable(wrap, view, t => t.rows.splice(Math.max(1, r), 0, blankRow()), [Math.max(1, r), c]) },
+    { label: 'Insert row below', action: () => changeTable(wrap, view, t => t.rows.splice(r + 1, 0, blankRow()), [r + 1, c]) },
+    { label: 'Insert column left', action: () => changeTable(wrap, view, t => { t.rows.forEach(row => row.splice(c, 0, '')); t.align.splice(c, 0, ''); }, [r, c]) },
+    { label: 'Insert column right', action: () => changeTable(wrap, view, t => { t.rows.forEach(row => row.splice(c + 1, 0, '')); t.align.splice(c + 1, 0, ''); }, [r, c + 1]) },
+    '-',
+    { label: 'Align column left', checked: T.align[c] === 'left' || !T.align[c], action: () => changeTable(wrap, view, t => { t.align[c] = ''; }) },
+    { label: 'Align column centre', checked: T.align[c] === 'center', action: () => changeTable(wrap, view, t => { t.align[c] = 'center'; }) },
+    { label: 'Align column right', checked: T.align[c] === 'right', action: () => changeTable(wrap, view, t => { t.align[c] = 'right'; }) },
+    '-',
+  ];
+  if (r > 0) items.push({ label: 'Delete row', danger: true, action: () => changeTable(wrap, view, t => t.rows.splice(r, 1)) });
+  if (n > 1) items.push({ label: 'Delete column', danger: true, action: () => changeTable(wrap, view, t => { t.rows.forEach(row => row.splice(c, 1)); t.align.splice(c, 1); }) });
+  items.push({ label: 'Delete table', danger: true, action: () => deleteTable(wrap, view) });
+  if (H.menu) H.menu(x, y, items);
+}
+function wireTable(wrap, view) {
+  const pos = t => { const td = t.closest('td, th'); return td && wrap.contains(td) ? [+td.dataset.r, +td.dataset.c] : null; };
+  wrap.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    const add = e.target.closest('.tbl-add');
+    if (add) {
+      e.preventDefault();
+      const T = wrap._t;
+      if (add.classList.contains('tbl-add-row')) changeTable(wrap, view, t => t.rows.push(Array(t.rows[0].length).fill('')), [T.rows.length, 0]);
+      else changeTable(wrap, view, t => { t.rows.forEach(row => row.push('')); t.align.push(''); }, [0, T.rows[0].length]);
+      return;
+    }
+    const handle = e.target.closest('.col-resize');
+    if (handle) { e.preventDefault(); return resizeColumn(wrap, handle, e); }
+    if (e.target.closest('a, input')) return; // links in a cell open as usual
+    const p = pos(e.target); if (!p) return;
+    const box = cellBox(wrap, p[0], p[1]); if (box && box.classList.contains('editing')) return; // let the browser place the caret
+    e.preventDefault(); editCell(wrap, p[0], p[1]);
+  });
+  wrap.addEventListener('dblclick', e => {
+    const handle = e.target.closest('.col-resize'); if (!handle) return;
+    const c = +handle.parentElement.dataset.c; const key = tableKey(wrap._t);
+    const widths = { ...((H.tableWidths && H.tableWidths(key)) || {}) }; delete widths[c];
+    if (H.setTableWidths) H.setTableWidths(key, widths);
+    drawTable(wrap, view);
+  });
+  wrap.addEventListener('contextmenu', e => {
+    const p = pos(e.target); if (!p) return;
+    e.preventDefault(); e.stopPropagation(); tableMenu(wrap, view, p[0], p[1], e.clientX, e.clientY);
+  });
+  wrap.addEventListener('input', e => {
+    const box = e.target.closest('.cell.editing'); if (!box) return;
+    const p = pos(box); wrap._t.rows[p[0]][p[1]] = cellToMd(box.textContent);
+    commitTable(wrap, view);
+  });
+  wrap.addEventListener('focusout', e => {
+    const box = e.target.closest('.cell.editing'); if (!box) return;
+    const p = pos(box); box.classList.remove('editing'); box.removeAttribute('contenteditable');
+    showCell(box, wrap._t.rows[p[0]][p[1]]);
+    setTimeout(() => { if (!wrap.contains(document.activeElement)) wrap._editing = false; }, 0);
+  });
+  wrap.addEventListener('keydown', e => {
+    const box = e.target.closest('.cell.editing'); if (!box) return;
+    const [r, c] = pos(box); const T = wrap._t, rows = T.rows.length, cols = T.rows[0].length;
+    const go = (rr, cc) => { e.preventDefault(); e.stopPropagation(); editCell(wrap, rr, cc); };
+    if (e.key === 'Tab') {
+      if (e.shiftKey) { if (c > 0) go(r, c - 1); else if (r > 0) go(r - 1, cols - 1); else { e.preventDefault(); } return; }
+      if (c < cols - 1) return go(r, c + 1);
+      if (r < rows - 1) return go(r + 1, 0);
+      e.preventDefault(); e.stopPropagation(); return changeTable(wrap, view, t => t.rows.push(Array(cols).fill('')), [rows, 0]);
+    }
+    if (e.key === 'Enter') {
+      if (r < rows - 1) return go(r + 1, c);
+      e.preventDefault(); e.stopPropagation(); return changeTable(wrap, view, t => t.rows.push(Array(cols).fill('')), [rows, c]);
+    }
+    if (e.key === 'ArrowUp' && !e.shiftKey) { if (r > 0) return go(r - 1, c); e.preventDefault(); return leaveTable(wrap, view, true); }
+    if (e.key === 'ArrowDown' && !e.shiftKey) { if (r < rows - 1) return go(r + 1, c); e.preventDefault(); return leaveTable(wrap, view, false); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return leaveTable(wrap, view, false); }
+  });
+}
+function resizeColumn(wrap, handle, e) {
+  const c = +handle.parentElement.dataset.c; const key = tableKey(wrap._t);
+  const boxes = [...wrap.querySelectorAll(`[data-c="${c}"] > .cell`)];
+  const startX = e.clientX, startW = boxes[0].getBoundingClientRect().width;
+  handle.classList.add('drag'); document.body.style.cursor = 'col-resize';
+  let w = startW;
+  const move = ev => { w = Math.max(40, Math.round(startW + ev.clientX - startX)); for (const b of boxes) { b.style.width = w + 'px'; b.style.maxWidth = 'none'; } };
+  const up = () => {
+    removeEventListener('mousemove', move); removeEventListener('mouseup', up);
+    handle.classList.remove('drag'); document.body.style.cursor = '';
+    const widths = { ...((H.tableWidths && H.tableWidths(key)) || {}), [c]: w };
+    if (H.setTableWidths) H.setTableWidths(key, widths);
+  };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+}
+
+/* ---------------- building the decorations ---------------- */
+const refreshEffect = StateEffect.define();
+// raw markdown only shows on the cursor's line while the editor has focus (so a freshly opened note looks fully rendered)
+const focusEffect = StateEffect.define();
+const focusField = StateField.define({ create: () => false, update(v, tr) { for (const e of tr.effects) if (e.is(focusEffect)) v = e.value; return v; } });
+
+function buildDecorations(state) {
+  const doc = state.doc, text = doc.toString();
+  const tree = ensureSyntaxTree(state, doc.length, 200) || syntaxTree(state);
+  const decos = [], blocks = [], code = [];
+
+  // lines touched by the selection show raw markdown
+  const active = new Set();
+  if (state.field(focusField, false)) for (const r of state.selection.ranges) { for (let n = doc.lineAt(r.from).number, b = doc.lineAt(r.to).number; n <= b; n++) active.add(n); }
+  const isActive = (from, to = from) => { for (let n = doc.lineAt(from).number, b = doc.lineAt(to).number; n <= b; n++) if (active.has(n)) return true; return false; };
+  const cursorIn = (from, to) => active.size > 0 && state.selection.ranges.some(r => r.from <= to && r.to >= from);
+  const inRanges = (list, from, to) => list.some(([a, b]) => from < b && to > a);
+  const lineDeco = (pos, cls, attrs) => decos.push(Decoration.line({ class: cls, attributes: attrs }).range(doc.lineAt(pos).from));
+  const eachLine = (from, to, fn) => { for (let n = doc.lineAt(from).number, b = doc.lineAt(to).number; n <= b; n++) fn(doc.line(n), n); };
+  const hide = (from, to) => { if (to > from) decos.push(Decoration.replace({}).range(from, to)); };
+  const mark = (from, to, cls, attrs) => { if (to > from) decos.push(Decoration.mark({ class: cls, attributes: attrs }).range(from, to)); };
+  const replaceWith = (from, to, widget) => decos.push(Decoration.replace({ widget }).range(from, to));
+  const after = (pos, widget) => decos.push(Decoration.widget({ widget, side: 1 }).range(pos));
+  const blockReplace = (from, to, widget) => { blocks.push([from, to]); decos.push(Decoration.replace({ widget, block: true }).range(from, to)); };
+  const fullLines = (from, to) => [doc.lineAt(from).from, doc.lineAt(to).to];
+
+  // note title at the top, like Obsidian's inline title
+  decos.push(Decoration.widget({ widget: new TitleWidget(H.title ? H.title() : ''), block: true, side: -1 }).range(0));
+
+  // frontmatter (Properties)
+  if (/^---[ \t]*\n/.test(text)) {
+    let fmEnd = -1;
+    for (let n = 2; n <= doc.lines; n++) { const l = doc.line(n); if (/^---[ \t]*$/.test(l.text)) { fmEnd = l.to; break; } }
+    if (fmEnd > 0) {
+      const src = doc.sliceString(0, fmEnd);
+      if (isActive(0, fmEnd)) { blocks.push([0, fmEnd]); eachLine(0, fmEnd, l => lineDeco(l.from, 'cm-fm')); }
+      else blockReplace(0, fmEnd, new DomWidget('fm:' + src, () => { const d = el('div', 'cm-props-widget'); d.innerHTML = H.renderProps ? H.renderProps(src) : ''; return d; }, true));
+    }
+  }
+
+  // pass 1: code ranges and tables
+  tree.iterate({ enter: n => {
+    if (n.name === 'FencedCode' || n.name === 'CodeBlock' || n.name === 'InlineCode' || n.name === 'HTMLBlock' || n.name === 'CommentBlock') { code.push([n.from, n.to]); return false; }
+    if (n.name === 'Table') {
+      if (inRanges(blocks, n.from, n.to)) return false;
+      const [a, b] = fullLines(n.from, n.to);
+      if (doc.sliceString(a, n.from).trim() === '') { blockReplace(a, b, new TableWidget(doc.sliceString(a, b))); return false; } // editable grid
+      // a table inside a quote/callout: show it rendered, click to edit its Markdown
+      if (isActive(a, b)) eachLine(a, b, l => lineDeco(l.from, 'cm-table-src'));
+      else { const src = doc.sliceString(a, b); blockReplace(a, b, new DomWidget('tbl:' + src, () => { const d = el('div', 'cm-table-widget md'); H.renderMarkdown ? H.renderMarkdown(d, src) : (d.textContent = src); return d; }, true)); }
+      return false;
+    }
+  } });
+
+  // $$ math blocks
+  for (const m of text.matchAll(/\$\$([\s\S]+?)\$\$/g)) {
+    const from = m.index, to = from + m[0].length;
+    if (inRanges(code, from, to) || inRanges(blocks, from, to)) continue;
+    const [a, b] = fullLines(from, to);
+    const own = doc.sliceString(a, from).trim() === '' && doc.sliceString(to, b).trim() === '';
+    if (!own) continue; // inline $$..$$ handled below
+    if (isActive(a, b)) eachLine(a, b, l => lineDeco(l.from, 'cm-math-src'));
+    else blockReplace(a, b, new DomWidget('mb:' + m[1], () => { const d = el('div', 'cm-math-block'); d.innerHTML = H.renderMath ? H.renderMath(m[1].trim(), true) : m[0]; return d; }, true));
+  }
+  const skip = (from, to) => blocks.some(([a, b]) => from >= a && to <= b); // node lies inside an already-handled block
+
+  // pass 2: markdown structure
+  tree.iterate({ enter: n => {
+    const { name, from, to } = n;
+    if (skip(from, to)) return false;
+    const node = n.node;
+    if (/^ATXHeading[1-6]$/.test(name)) {
+      lineDeco(from, 'cm-heading cm-h' + name.slice(-1));
+      if (!isActive(from)) for (const hm of node.getChildren('HeaderMark')) {
+        if (hm.from === from) hide(hm.from, doc.sliceString(hm.to, hm.to + 1) === ' ' ? hm.to + 1 : hm.to); // leading "## "
+        else hide(doc.sliceString(hm.from - 1, hm.from) === ' ' ? hm.from - 1 : hm.from, hm.to);        // optional closing " ##"
+      }
+      return;
+    }
+    if (/^SetextHeading[12]$/.test(name)) { lineDeco(from, 'cm-heading cm-h' + name.slice(-1)); return; }
+    switch (name) {
+      case 'FencedCode': {
+        const first = doc.lineAt(from).number, last = doc.lineAt(to).number;
+        eachLine(from, to, (l, num) => lineDeco(l.from, 'cm-codeblock' + (num === first ? ' cm-codeblock-begin' : '') + (num === last ? ' cm-codeblock-end' : '')));
+        if (!isActive(from, to)) { const f = doc.lineAt(from), l = doc.lineAt(to); mark(f.from, f.to, 'cm-code-fence'); if (l.number !== f.number) mark(l.from, l.to, 'cm-code-fence'); }
+        return false;
+      }
+      case 'CodeBlock': eachLine(from, to, l => lineDeco(l.from, 'cm-codeblock')); return false;
+      case 'InlineCode':
+        mark(from, to, 'cm-inline-code');
+        if (!isActive(from)) for (const cm of node.getChildren('CodeMark')) hide(cm.from, cm.to);
+        return false;
+      case 'EmphasisMark': case 'StrikethroughMark':
+        if (!isActive(from)) hide(from, to); return;
+      case 'Link': {
+        const marks = node.getChildren('LinkMark'); const url = node.getChild('URL');
+        if (marks.length < 2 || doc.sliceString(marks[0].from, marks[0].to) !== '[') return;
+        const tf = marks[0].to, tt = marks[1].from; const href = url ? doc.sliceString(url.from, url.to) : '';
+        if (!href) return;
+        if (isActive(from)) { mark(from, to, 'cm-link-src', { 'data-url': href }); return false; }
+        hide(from, tf); hide(tt, to); mark(tf, tt, 'cm-md-link cm-link-click', { 'data-url': href, title: href });
+        return false;
+      }
+      case 'Image': {
+        const url = node.getChild('URL'); if (!url) return false;
+        const href = doc.sliceString(url.from, url.to);
+        const w = new DomWidget('img:' + href, () => { const s = el('span', 'cm-embed'); const e = H.embed ? H.embed(href, '', true) : null; if (e) s.appendChild(e); return s; });
+        if (isActive(from)) after(to, w); else replaceWith(from, to, w);
+        return false;
+      }
+      case 'URL': {
+        const p = node.parent && node.parent.name;
+        if (p === 'Link' || p === 'Image' || p === 'LinkReference') return;
+        const href = doc.sliceString(from, to);
+        mark(from, to, isActive(from) ? 'cm-link-src' : 'cm-md-link cm-link-click', { 'data-url': href });
+        return;
+      }
+      case 'Autolink':
+        if (!isActive(from)) for (const lm of node.getChildren('LinkMark')) hide(lm.from, lm.to);
+        return;
+      case 'ListItem': {
+        // Obsidian-style list line: indentation drawn at a fixed width per level, the marker in a fixed-width
+        // slot, and wrapped text lining up under the item's text (hanging indent)
+        const lm = node.getChild('ListMark'); if (!lm) return;
+        const line = doc.lineAt(lm.from);
+        if (doc.sliceString(line.from, lm.from).trim() !== '') { // list inside a quote/callout: just draw the bullet
+          if (node.parent.name === 'BulletList' && !node.getChild('Task') && !isActive(line.from)) replaceWith(lm.from, lm.to, new TextWidget('•', 'cm-bullet cm-bullet-inline'));
+          return;
+        }
+        let depth = -1; for (let p = node.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth++;
+        const act = isActive(line.from);
+        decos.push(Decoration.line({ class: 'cm-list-line', attributes: { style: `--d:${Math.max(0, depth)}` } }).range(line.from));
+        hide(line.from, lm.from); // raw tabs/spaces; the level sets the indent instead
+        const markEnd = doc.sliceString(lm.to, lm.to + 1) === ' ' ? lm.to + 1 : lm.to;
+        const task = node.getChild('Task'); const tm = task && task.getChild('TaskMarker');
+        if (tm) {
+          const checked = /x/i.test(doc.sliceString(tm.from, tm.to));
+          const end = doc.sliceString(tm.to, tm.to + 1) === ' ' ? tm.to + 1 : tm.to;
+          if (act) mark(lm.from, end, 'cm-list-mark'); else replaceWith(lm.from, end, new CheckboxWidget(checked));
+          if (checked) mark(end, line.to, 'cm-task-done');
+        } else if (node.parent.name === 'BulletList' && !act) replaceWith(lm.from, markEnd, new TextWidget('•', 'cm-bullet'));
+        else mark(lm.from, markEnd, 'cm-list-mark');
+        return;
+      }
+      case 'Blockquote': {
+        const firstLine = doc.lineAt(from);
+        const cm = /^(\s*>\s*)\[!([\w-]+)\]([+-]?)[ \t]*(.*)$/.exec(firstLine.text);
+        if (cm) {
+          const type = cm[2].toLowerCase(), rgb = CALLOUT[type] || CALLOUT.note;
+          eachLine(from, to, (l, num) => lineDeco(l.from, 'cm-callout' + (num === firstLine.number ? ' cm-callout-first' : ''), { style: `--cc:${rgb}` }));
+          if (!isActive(firstLine.from)) {
+            const s = firstLine.from + cm[1].length, e = s + 3 + cm[2].length + cm[3].length;
+            const title = cm[4].trim();
+            replaceWith(s, e, new TextWidget(title ? '' : type[0].toUpperCase() + type.slice(1), 'cm-callout-label'));
+            mark(e, firstLine.to, 'cm-callout-title');
+          }
+        } else eachLine(from, to, l => lineDeco(l.from, 'cm-quote'));
+        return;
+      }
+      case 'QuoteMark':
+        if (!isActive(from)) hide(from, doc.sliceString(to, to + 1) === ' ' ? to + 1 : to);
+        return;
+      case 'HorizontalRule':
+        if (!isActive(from)) replaceWith(from, to, new TextWidget('', 'cm-hr'));
+        return;
+    }
+  } });
+
+  // Obsidian syntax the markdown parser doesn't know: [[links]], ![[embeds]], ==highlights==, $math$, #tags
+  const ok = (from, to) => !inRanges(code, from, to) && !inRanges(blocks, from, to);
+  for (const m of text.matchAll(/(!?)\[\[([^\]\n]+?)\]\]/g)) {
+    const from = m.index, to = from + m[0].length; if (!ok(from, to)) continue;
+    const inner = m[2].replace(/\\\|/g, '|'); const pipe = inner.indexOf('|');
+    const target = pipe >= 0 ? inner.slice(0, pipe) : inner; const alias = pipe >= 0 ? inner.slice(pipe + 1) : '';
+    if (m[1]) { // embed
+      const w = new DomWidget('emb:' + inner, () => { const s = el('span', 'cm-embed'); const e = H.embed ? H.embed(target.trim(), alias.trim(), false) : null; if (e) s.appendChild(e); return s; });
+      if (isActive(from)) { mark(from, to, 'cm-embed-src'); after(to, w); } else replaceWith(from, to, w);
+      continue;
+    }
+    const resolved = H.isResolved ? H.isResolved(target) : true;
+    if (isActive(from)) { mark(from, to, 'cm-link-src cm-wikilink-src', { 'data-wiki': target }); continue; }
+    const shownFrom = pipe >= 0 ? from + 2 + pipe + 1 : from + 2;
+    hide(from, shownFrom); hide(to - 2, to);
+    mark(shownFrom, to - 2, 'cm-wikilink cm-link-click' + (resolved ? '' : ' cm-unresolved'), { 'data-wiki': target, title: target });
+  }
+  for (const m of text.matchAll(/==(?=\S)([^\n=]*?\S)==/g)) {
+    const from = m.index, to = from + m[0].length; if (!ok(from, to)) continue;
+    mark(from, to, 'cm-highlight');
+    if (!isActive(from)) { hide(from, from + 2); hide(to - 2, to); }
+  }
+  for (const m of text.matchAll(/(?<![$\\])\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?![\d$])/g)) {
+    const from = m.index, to = from + m[0].length; if (!ok(from, to)) continue;
+    if (isActive(from)) mark(from, to, 'cm-math-src');
+    else replaceWith(from, to, new DomWidget('mi:' + m[1], () => { const s = el('span', 'cm-math-inline'); s.innerHTML = H.renderMath ? H.renderMath(m[1], false) : m[0]; return s; }));
+  }
+  for (const m of text.matchAll(/(^|[ \t(])(#[\p{L}_][\p{L}\p{N}_\/-]*)/gmu)) {
+    const from = m.index + m[1].length, to = from + m[2].length; if (!ok(from, to)) continue;
+    const line = doc.lineAt(from); if (/^#{1,6}\s/.test(line.text) && from === line.from) continue;
+    mark(from, to, 'cm-tag');
+  }
+  return Decoration.set(decos, true);
+}
+
+const livePreviewField = StateField.define({
+  create: state => safeBuild(state),
+  update(value, tr) {
+    if (tr.docChanged || tr.selection || tr.effects.some(e => e.is(refreshEffect) || e.is(focusEffect)) || syntaxTree(tr.state) !== syntaxTree(tr.startState)) return safeBuild(tr.state);
+    return value;
+  },
+  provide: f => EditorView.decorations.from(f),
+});
+function safeBuild(state) { try { return buildDecorations(state); } catch (e) { console.error('live preview', e); return Decoration.none; } }
+
+/* ---------------- clicks on rendered links ---------------- */
+const linkClicks = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    const target = e.target.closest('[data-wiki], [data-url]'); if (!target) return false;
+    const rendered = target.closest('.cm-link-click');
+    if (!rendered && !(e.ctrlKey || e.metaKey)) return false; // raw text on the line being edited: Ctrl+click to follow
+    e.preventDefault();
+    const t = rendered || target;
+    if (t.dataset.wiki != null) H.openWiki && H.openWiki(t.dataset.wiki); else H.openUrl && H.openUrl(t.dataset.url);
+    return true;
+  },
+});
+
+/* ---------------- pasting / dropping images ---------------- */
+const imageFiles = dt => dt ? [...dt.files].filter(f => f.type.startsWith('image/')) : [];
+async function insertImages(view, files, at) {
+  const links = [];
+  for (const f of files) { const name = H.saveImage ? await H.saveImage(f) : null; if (name) links.push(`![[${name}]]`); }
+  if (!links.length) return;
+  const pos = at == null ? view.state.selection.main : { from: Math.min(at, view.state.doc.length), to: Math.min(at, view.state.doc.length) };
+  const text = links.join('\n');
+  view.dispatch({ changes: { from: pos.from, to: pos.to, insert: text }, selection: { anchor: pos.from + text.length }, scrollIntoView: true });
+}
+const imageInput = EditorView.domEventHandlers({
+  paste(e, view) {
+    const files = imageFiles(e.clipboardData); if (!files.length) return false;
+    e.preventDefault(); insertImages(view, files, null); return true;
+  },
+  drop(e, view) {
+    const files = imageFiles(e.dataTransfer); if (!files.length) return false;
+    e.preventDefault();
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    insertImages(view, files, pos == null ? view.state.selection.main.head : pos); return true;
+  },
+});
+
+/* ---------------- looks ---------------- */
+const highlight = HighlightStyle.define([
+  { tag: t.heading, fontWeight: '650', color: 'var(--heading)' },
+  { tag: t.strong, fontWeight: '700' },
+  { tag: t.emphasis, fontStyle: 'italic' },
+  { tag: t.strikethrough, textDecoration: 'line-through' },
+  { tag: t.link, color: 'var(--link)' },
+  { tag: t.url, color: 'var(--faint)' },
+  { tag: t.monospace, fontFamily: 'var(--mono)' },
+  { tag: t.processingInstruction, color: 'var(--faint)' },
+  { tag: t.quote, color: 'var(--muted)' },
+  { tag: t.contentSeparator, color: 'var(--faint)' },
+  { tag: t.meta, color: 'var(--faint)' },
+]);
+const theme = EditorView.theme({
+  '&': { height: '100%', backgroundColor: 'var(--canvas, var(--bg))', color: 'var(--text)', fontSize: '16px' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': { fontFamily: 'var(--font)', lineHeight: '1.7', overflow: 'auto' },
+  // --page* are set by the light "page" colour mode: the note sits on a white sheet, like a Word document
+  '.cm-content': { maxWidth: '840px', margin: 'var(--page-margin, 0 auto)', padding: '24px 40px 40vh', caretColor: 'var(--text)', backgroundColor: 'var(--page, transparent)', boxShadow: 'var(--page-shadow, none)' },
+  '.cm-line': { padding: '0 2px' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)', borderLeftWidth: '1.5px' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'rgba(138,92,245,.35)' },
+  '.cm-panels': { backgroundColor: 'var(--bg2)', color: 'var(--text)', borderColor: 'var(--border)' },
+  '.cm-panels input, .cm-panels button': { color: 'var(--text)', backgroundColor: 'var(--bg3)', border: '1px solid #444', borderRadius: '4px' },
+  '.cm-searchMatch': { backgroundColor: 'rgba(255,208,0,.3)' },
+  '.cm-searchMatch-selected': { backgroundColor: 'rgba(255,208,0,.6)' },
+}, { dark: true });
+
+/* ---------------- formatting commands (the toolbar and Ctrl+B / Ctrl+I) ---------------- */
+function toggleWrap(view, open, close = open) {
+  const { state } = view;
+  view.dispatch(state.changeByRange(range => {
+    const before = state.sliceDoc(range.from - open.length, range.from), after = state.sliceDoc(range.to, range.to + close.length);
+    if (before === open && after === close) // already wrapped: unwrap
+      return { changes: [{ from: range.from - open.length, to: range.from }, { from: range.to, to: range.to + close.length }], range: EditorSelection.range(range.from - open.length, range.to - open.length) };
+    const text = state.sliceDoc(range.from, range.to);
+    if (text.length >= open.length + close.length && text.startsWith(open) && text.endsWith(close))
+      return { changes: { from: range.from, to: range.to, insert: text.slice(open.length, text.length - close.length) }, range: EditorSelection.range(range.from, range.to - open.length - close.length) };
+    return { changes: [{ from: range.from, insert: open }, { from: range.to, insert: close }], range: EditorSelection.range(range.from + open.length, range.to + open.length) };
+  }), { scrollIntoView: true, userEvent: 'input' });
+  view.focus();
+}
+const LINE_KINDS = {
+  h1: [/^#\s/, '# '], h2: [/^##\s/, '## '], h3: [/^###\s/, '### '],
+  ul: [/^[-*+]\s+(?!\[[ xX]\])/, '- '], ol: [/^\d+[.)]\s/, null], task: [/^[-*+]\s+\[[ xX]\]\s/, '- [ ] '], quote: [/^>\s?/, '> '],
+};
+const ANY_PREFIX = /^(#{1,6}\s+|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+|>\s?)/;
+function setLineKind(view, kind) {
+  const { state } = view; const [re, mark] = LINE_KINDS[kind];
+  const lines = []; let last = -1;
+  for (const r of state.selection.ranges) for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) if (n > last) { lines.push(state.doc.line(n)); last = n; }
+  const parts = lines.map(l => { const ind = /^[ \t]*/.exec(l.text)[0]; const rest = l.text.slice(ind.length); const p = (ANY_PREFIX.exec(rest) || [''])[0]; return { l, ind, rest, p }; });
+  const allHave = parts.every(x => re.test(x.rest));
+  const changes = parts.map((x, i) => ({ from: x.l.from + x.ind.length, to: x.l.from + x.ind.length + x.p.length, insert: allHave ? '' : (mark ?? `${i + 1}. `) }));
+  view.dispatch({ changes, scrollIntoView: true, userEvent: 'input' });
+  view.focus();
+}
+function insertTable(view) {
+  const { state } = view; const doc = state.doc; const line = doc.lineAt(state.selection.main.head);
+  const tpl = serializeTable({ rows: [['Column 1', 'Column 2', 'Column 3'], ['', '', ''], ['', '', '']], align: ['', '', ''] });
+  let from, to, pre = '';
+  if (line.text.trim() === '') { from = line.from; to = line.to; if (line.number > 1 && doc.line(line.number - 1).text.trim() !== '') pre = '\n'; }
+  else { from = to = line.to; pre = '\n\n'; }
+  const insert = pre + tpl + '\n';
+  view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input' });
+  // start typing in the first header cell
+  const start = from + pre.length;
+  requestAnimationFrame(() => {
+    for (const w of view.contentDOM.querySelectorAll('.cm-grid-widget')) { try { if (view.posAtDOM(w) === start) { editCell(w, 0, 0, true); return; } } catch {} }
+    view.focus();
+  });
+}
+const FORMAT = {
+  bold: v => toggleWrap(v, '**'), italic: v => toggleWrap(v, '*'), strike: v => toggleWrap(v, '~~'), highlight: v => toggleWrap(v, '=='),
+  code: v => toggleWrap(v, '`'), link: v => toggleWrap(v, '[[', ']]'),
+  h1: v => setLineKind(v, 'h1'), h2: v => setLineKind(v, 'h2'), h3: v => setLineKind(v, 'h3'),
+  ul: v => setLineKind(v, 'ul'), ol: v => setLineKind(v, 'ol'), task: v => setLineKind(v, 'task'), quote: v => setLineKind(v, 'quote'),
+  table: v => insertTable(v),
+};
+
+/* ---------------- public API ---------------- */
+export function createEditor(parent, hooks) {
+  H = hooks;
+  const preview = new Compartment();
+  let live = true;
+  const extensions = () => [
+    history(), drawSelection(), dropCursor(), EditorView.lineWrapping,
+    indentUnit.of('\t'), EditorState.tabSize.of(4),
+    markdown({ base: markdownLanguage, addKeymap: true }),
+    syntaxHighlighting(highlight), search({ top: true }),
+    Prec.highest(keymap.of([
+      { key: 'Alt-ArrowLeft', run: () => { H.back && H.back(); return true; } },
+      { key: 'Alt-ArrowRight', run: () => { H.forward && H.forward(); return true; } },
+      { key: 'Mod-b', run: v => { toggleWrap(v, '**'); return true; } },
+      { key: 'Mod-i', run: v => { toggleWrap(v, '*'); return true; } },
+    ])),
+    keymap.of([...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
+    focusField, EditorView.focusChangeEffect.of((_s, focusing) => focusEffect.of(focusing)),
+    preview.of(live ? livePreviewField : []),
+    linkClicks, imageInput, theme,
+    EditorView.updateListener.of(u => { if (u.docChanged && H.onChange) H.onChange(u.state.doc.toString()); }),
+    EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on' }),
+  ];
+  const view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: extensions() }) });
+  return {
+    view,
+    /** load a new note (fresh undo history, cursor at top) */
+    setDoc(text) { view.contentDOM.blur(); view.setState(EditorState.create({ doc: text, extensions: extensions() })); view.scrollDOM.scrollTop = 0; },
+    /** replace the text but keep undo history and scroll position */
+    setText(text) { if (text !== view.state.doc.toString()) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
+    setLive(on) { live = on; view.dispatch({ effects: preview.reconfigure(on ? livePreviewField : []) }); },
+    refresh() { view.dispatch({ effects: refreshEffect.of(null) }); },
+    focus() { view.focus(); },
+    /** put the cursor at a position and scroll it to the top */
+    goTo(pos, select = true) {
+      pos = Math.max(0, Math.min(pos, view.state.doc.length));
+      view.dispatch({ selection: select ? { anchor: pos } : undefined, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 40 }) });
+    },
+    text() { return view.state.doc.toString(); },
+    /** run a toolbar command: bold, italic, strike, highlight, code, link, h1-h3, ul, ol, task, quote, table */
+    format(cmd) { if (FORMAT[cmd]) FORMAT[cmd](view); },
+  };
+}

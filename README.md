@@ -1,0 +1,73 @@
+# Markdown Notes viewer
+
+An Obsidian-style viewer and editor for a folder of Markdown notes, for example your OneDrive folder. The sidebar works like a file explorer and shows every file, not just notes.
+
+## Install it (desktop app)
+Run **`Notes Setup 1.0.0.exe`**, which `desktop/dist` builds. It installs Notes for your Windows account only, with no admin rights needed. It adds Notes to the Start menu and the desktop and opens it.
+- Windows may say *"Windows protected your PC"*, because the installer isn't signed by a publisher. Click **More info**, then **Run anyway**.
+- The app runs on its own. It doesn't need Python, Edge or `Notes.cmd`, and it works offline, maths included.
+- It opens your OneDrive folder first. To pick another folder, click the folder name at the bottom left. The choice is saved in `%APPDATA%\Notes\config.json`.
+- Ctrl+plus, Ctrl+minus and Ctrl+0 zoom. Right-click text for cut, copy, paste and spelling suggestions.
+- To uninstall, go to Settings, then Apps, then Notes. Your notes are never touched.
+- To update, run a newer installer; it replaces the old version.
+
+To build the installer after changing the app, run `npm install` once in `desktop`, then `npm run dist`. `npm start` runs the app without installing it. `desktop/main.js` does the helper's job inside the app, and `desktop/build-web.js` copies `index.html` and `lib/` in.
+
+## Start it without installing (browser version)
+Double-click **`Notes.cmd`**. It starts a small helper (`server.py`) in the background and opens the app in its own Edge window. It needs Python, which is already installed on this PC.
+
+The first time, it opens your OneDrive folder. To pick a different folder, click the folder name at the bottom left. The app remembers your choice in `config.json`.
+
+The helper keeps running in the background after you close the window, so starting it again is instant. If the app has been updated, starting it replaces the old helper automatically. To stop it, end `pythonw.exe` in Task Manager.
+
+## Editing (Live Preview)
+Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit them in place. Click anywhere and type. The line your cursor is on shows its Markdown (`**`, `#`, `[[ ]]` and so on), and every other line stays rendered.
+- Click a link to follow it. On the line you're editing, Ctrl+click it instead.
+- Click a checkbox to tick it. Click a math block or the Properties box to edit its Markdown.
+- The **formatting bar** above the note has bold, italic, strikethrough, highlight, code, headings, lists, checklists, quotes, a note link and **Insert table**. Ctrl+B and Ctrl+I also work.
+- **Tables** edit like a small spreadsheet. Click a cell and type.
+  - Tab and Shift+Tab move between cells; Enter and the arrow keys move up and down. Tab or Enter on the last row adds a row. Esc leaves the table.
+  - Hover the table for the **+** buttons that add a row or column. Right-click a cell to insert or delete rows and columns, set a column's alignment or delete the table.
+  - **Drag a column's right edge** in the header to make it wider or narrower; double-click the edge to reset it. Widths are remembered per note.
+  - A table wider than the page scrolls sideways on its own.
+  - The note still stores an ordinary Markdown table, neatly lined up, so Obsidian and other apps read it as usual.
+- **Ctrl+E**, or the eye/pencil button at the top right, switches to **Reading view**, which you can't edit by accident.
+- The gear has **Source mode** if you'd rather see plain Markdown everywhere while editing.
+- Ctrl+F finds and replaces text in the open note. Ctrl+Z undoes.
+- **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note.
+
+## The sidebar
+- **Click a note** to open it. **Click any other file** to preview it, if it's an image, PDF, video, audio or text file.
+- **Double-click any non-note file** to open it in its default Windows app, just like in File Explorer.
+- **Right-click** a file or folder for these options: open in default app, show in File Explorer, rename, new note or folder, copy path, and delete. Delete sends things to the Recycle Bin.
+- **Drag and drop** files and folders to move them.
+- To make a **new note or folder**, right-click a folder or an empty part of the sidebar, or press Ctrl+N.
+- **Pin a note**: right-click it and choose *Pin to top of folder*. Pinned notes are highlighted, show a pin icon and sit at the top of their folder, above its sub-folders. Right-click again to unpin. Pins follow a note when you rename or move it in the app.
+- **Colours**: by default a note is shown like a Word document, black text on white, with the sidebars in dark grey. To switch to the all-dark look, use *Colours: Dark* in the gear menu.
+- **Attachments folders are hidden** in the sidebar. Turn on *Show Attachments folders* in the gear menu to see them.
+- The **gear** at the bottom has *Show all file types* (turn it off to see notes only), the sort order, *Collapse all folders* and *Rescan folder*.
+
+## Shortcuts
+| Keys | Action |
+|---|---|
+| Ctrl+O | Quick switcher: find or create a note |
+| Ctrl+Shift+F | Search inside all notes |
+| Ctrl+E | Switch between Live Preview (editing) and Reading view |
+| Ctrl+F | Find / replace in the note |
+| Ctrl+B / Ctrl+I | Bold / italic |
+| Ctrl+N | New note |
+| Ctrl+S | Save now (it also autosaves) |
+| Ctrl+\ | Show or hide the sidebar |
+| Alt+← / Alt+→ | Back / forward |
+
+## Notes support
+- `[[wikilinks]]` (by name anywhere in the folder, as in Obsidian), image, PDF and note embeds.
+- Properties, callouts, math (needs internet for KaTeX), tables, highlights, tags and clickable checkboxes.
+- Outline panel on the right: click a heading to jump to it.
+- Changes made in File Explorer, OneDrive or Obsidian show up when you switch back to the window. Before saving over a change made elsewhere, the app asks first.
+
+## Safety
+The helper only listens on this PC (127.0.0.1). Each request has to carry a random code that changes every time the helper starts, and only the app's own page knows it, so other websites can't use the helper. It also refuses any path outside the chosen folder.
+
+## For tinkering
+The editor is built with CodeMirror 6. Its source is `editor-src/editor.js`. After changing it, run `npm install` and then `npm run build` in `editor-src` to rebuild `lib/editor.js`. The app itself only needs `lib/editor.js`; `editor-src` is only needed to change the editor.

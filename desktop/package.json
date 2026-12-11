@@ -1,0 +1,48 @@
+{
+  "name": "notes",
+  "productName": "Notes",
+  "version": "1.0.0",
+  "description": "Notes: an Obsidian-style Markdown notes app for your OneDrive folder",
+  "author": "Notes",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "web": "node build-web.js",
+    "start": "npm run web && electron .",
+    "dist": "npm run web && node build-dist.js"
+  },
+  "build": {
+    "appId": "local.notes.desktop",
+    "productName": "Notes",
+    "executableName": "Notes",
+    "files": [
+      "main.js",
+      "package.json",
+      "web/**/*"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Notes",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Notes Setup ${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "katex": "^0.16.11"
+  }
+}

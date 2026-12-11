@@ -1,0 +1,21 @@
+{
+  "name": "notes-editor",
+  "private": true,
+  "description": "Builds lib/editor.js (CodeMirror Live Preview editor) for the Notes viewer. Run: npm install && npm run build",
+  "scripts": {
+    "build": "esbuild editor.js --bundle --format=iife --global-name=MdEditor --minify --target=chrome110 --outfile=../lib/editor.js"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/markdown": "^1.8.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
