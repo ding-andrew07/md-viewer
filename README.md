@@ -2,6 +2,8 @@
 
 An Obsidian-style viewer and editor for a folder of Markdown notes, for example your OneDrive folder. The sidebar works like a file explorer and shows every file, not just notes.
 
+![Notes showing a project folder with notes, Word, Excel and PDF files side by side](docs/screenshot.png)
+
 ## Why I built this
 I used Obsidian for a while, but I didn't like that only Markdown files could live in my vault. My work isn't only notes. It's also PDFs, Word documents, spreadsheets, images and everything else, and those were in my OneDrive folder, apart from my notes.
 
