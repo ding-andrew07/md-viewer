@@ -2,6 +2,18 @@
 
 An Obsidian-style viewer and editor for a folder of Markdown notes, for example your OneDrive folder. The sidebar works like a file explorer and shows every file, not just notes.
 
+## Why I built this
+I used Obsidian for a while, but I didn't like that only Markdown files could live in my vault. My work isn't only notes. It's also PDFs, Word documents, spreadsheets, images and everything else, and those were in my OneDrive folder, apart from my notes.
+
+So I wrote a Markdown reader that can open any folder, specifically my OneDrive folder. My notes now sit right next to all my other work files, so everything is in one place and much better organized. I can still write and link notes the way I did in Obsidian, and preview or open every other file from the same sidebar.
+
+Having everything in one folder is also better for working with AI. When I give an AI assistant context, I can point it at one folder that holds my notes *and* the documents they're about, instead of collecting files from two places.
+
+## Requirements
+- Windows 10 or 11. The app uses Windows for opening files in their default app, File Explorer and the Recycle Bin.
+- To build the desktop app: [Node.js](https://nodejs.org).
+- To run the browser version instead: [Python 3](https://www.python.org) and Microsoft Edge.
+
 ## Install it (desktop app)
 Run **`Notes Setup 1.0.0.exe`**, which `desktop/dist` builds. It installs Notes for your Windows account only, with no admin rights needed. It adds Notes to the Start menu and the desktop and opens it.
 - Windows may say *"Windows protected your PC"*, because the installer isn't signed by a publisher. Click **More info**, then **Run anyway**.
@@ -16,7 +28,7 @@ To build the installer after changing the app, run `npm install` once in `deskto
 **Notes (Dev)** runs the app straight from this folder, so you don't have to reinstall after each change. Run `npm run dev-shortcut` in `desktop` once. It adds a *Notes (Dev)* shortcut to the Start menu and the desktop, which you can pin to the taskbar. Each time the app starts, it rebuilds itself from `index.html`, `lib/` and `editor-src/`, so to see a change, close it and open it again. Ctrl+R also rebuilds and reloads the page without restarting. A change to `desktop/main.js` needs a restart. Notes and Notes (Dev) share their settings and can't run at the same time. `desktop/main.js` does the helper's job inside the app, and `desktop/build-web.js` copies `index.html` and `lib/` in.
 
 ## Start it without installing (browser version)
-Double-click **`Notes.cmd`**. It starts a small helper (`server.py`) in the background and opens the app in its own Edge window. It needs Python, which is already installed on this PC.
+Double-click **`Notes.cmd`**. It starts a small helper (`server.py`) in the background and opens the app in its own Edge window. It needs Python 3 (with `pythonw` on your PATH).
 
 The first time, it opens your OneDrive folder. To pick a different folder, click the folder name at the bottom left. The app remembers your choice in `config.json`.
 
@@ -95,3 +107,15 @@ The helper only listens on this PC (127.0.0.1). Each request has to carry a rand
 
 ## For tinkering
 The editor is built with CodeMirror 6. Its source is `editor-src/editor.js`. After changing it, run `npm install` and then `npm run build` in `editor-src` to rebuild `lib/editor.js`. The app itself only needs `lib/editor.js`; `editor-src` is only needed to change the editor.
+
+## Credits
+Notes bundles these open-source libraries, each under its own license:
+- [CodeMirror 6](https://codemirror.net) and [Lezer](https://lezer.codemirror.net) (MIT): the editor
+- [marked](https://github.com/markedjs/marked) (MIT): Markdown rendering
+- [KaTeX](https://katex.org) (MIT): math
+- [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) (Apache 2.0): Word document previews
+- [JSZip](https://stuk.github.io/jszip/) (MIT or GPLv3): reading .docx files
+- [Electron](https://www.electronjs.org) (MIT): the desktop app
+
+## License
+[MIT](LICENSE)

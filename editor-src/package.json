@@ -1,6 +1,7 @@
 {
   "name": "notes-editor",
   "private": true,
+  "license": "MIT",
   "description": "Builds lib/editor.js (CodeMirror Live Preview editor) for the Notes viewer. Run: npm install && npm run build",
   "scripts": {
     "build": "esbuild editor.js --bundle --format=iife --global-name=MdEditor --minify --target=chrome110 --outfile=../lib/editor.js"

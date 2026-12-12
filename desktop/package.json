@@ -3,8 +3,8 @@
   "productName": "Notes",
   "version": "1.0.0",
   "description": "Notes: an Obsidian-style Markdown notes app for your OneDrive folder",
-  "author": "Notes",
-  "license": "UNLICENSED",
+  "author": "Andrew Ding",
+  "license": "MIT",
   "private": true,
   "main": "main.js",
   "scripts": {
