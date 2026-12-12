@@ -50,10 +50,17 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - **Drag and drop** files and folders to move them.
 - **Select several items**: Ctrl+click adds or removes one, Shift+click selects a range, and Ctrl+A selects everything shown. Esc clears the selection. Dragging any selected item moves them all. Right-click the selection to move or delete it in one go.
 - **Move to…** (Ctrl+Shift+M, or right-click) opens a list of folders. Type to filter it, then press Enter. It moves the selection, or the open file if nothing is selected.
-- **Undo**: Ctrl+Z undoes the last move or rename, and Ctrl+Y (or Ctrl+Shift+Z) redoes it. While you're typing in a note, Ctrl+Z still undoes your typing. Click the sidebar first to undo a file change. Deleting can't be undone this way; restore the item from the Recycle Bin instead.
+- **Undo**: Ctrl+Z undoes the last move, rename or group change, and Ctrl+Y (or Ctrl+Shift+Z) redoes it. While you're typing in a note, Ctrl+Z still undoes your typing. Click the sidebar first to undo a file change. Deleting can't be undone this way; restore the item from the Recycle Bin instead.
 - **Rename** (F2, or right-click) changes only the name. The file's extension, such as `.pdf`, stays as it is.
 - To make a **new note or folder**, right-click a folder or an empty part of the sidebar, or press Ctrl+N.
-- **Pin a note**: right-click it and choose *Pin to top of folder*. Pinned notes are highlighted, show a pin icon and sit at the top of their folder, above its sub-folders. Right-click again to unpin. Pins follow a note when you rename or move it in the app.
+- **Groups** arrange a folder in the sidebar. They don't move or change any files.
+  - A group is a named section at the top of its folder. A folder can have as many groups as you like, and a group can hold notes, other files and folders. Everything not in a group is listed below the groups in the usual order.
+  - To make a group, right-click a file or folder and choose *New group with this…*, or right-click a folder (or an empty part of the sidebar) and choose *New group inside…*. With several items selected, the new group gets all of them.
+  - Drag a file or folder onto a group's name to add it. Inside a group, drag items up and down to put them in any order; a line shows where they'll go. Drop a folder on the middle of another folder to move it inside, or on its top or bottom edge to place it next to it.
+  - To take something out of a group, drag it onto an ungrouped file, or right-click it and choose *Remove from group*.
+  - Click a group's name to fold or unfold it. Drag a group's name above or below another group to reorder groups, or right-click it to rename, reorder or remove it. Removing a group keeps its files.
+  - Dragging an item from another folder onto a group moves the file into that folder too.
+  - Groups follow items when you rename or move them in the app. Ctrl+Z undoes group changes too. Groups are saved for each notes folder on this computer. Notes you pinned in an earlier version are now in a group called *Pinned*.
 - **Colours**: by default a note is shown like a Word document, black text on white, with the sidebars in dark grey. To switch to the all-dark look, use *Colours: Dark* in the gear menu.
 - **Attachments folders are hidden** in the sidebar. Turn on *Show Attachments folders* in the gear menu to see them.
 - The **gear** at the bottom has *Show all file types* (turn it off to see notes only), the sort order, *Collapse all folders* and *Rescan folder*.
@@ -69,7 +76,7 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 | Ctrl+N | New note |
 | Ctrl+S | Save now (it also autosaves) |
 | Ctrl+\ | Show or hide the sidebar |
-| Ctrl+Z / Ctrl+Y | Undo / redo a move or rename (when you're not typing in a note) |
+| Ctrl+Z / Ctrl+Y | Undo / redo a move, rename or group change (when you're not typing in a note) |
 | Ctrl+Shift+M | Move the selected items to a folder |
 | F2 | Rename the open or selected item |
 | Delete | Delete the selected items (with the sidebar focused) |

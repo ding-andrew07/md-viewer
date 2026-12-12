@@ -60,17 +60,25 @@ body.no-right #right,body.no-left #left,body.no-left #resizer{display:none}
 .tree-item.active{background:var(--accent-soft);color:var(--text)}
 .tree-item.folder{color:var(--text)}
 .tree-item.folder.selected:not(.active){box-shadow:inset 0 0 0 1px #444}
-.tree-item.multi,.tree-item.multi.pinned,.tree-item.multi.active{background:rgba(138,92,245,.32);color:var(--text)}
+.tree-item.multi,.tree-item.multi.active{background:rgba(138,92,245,.32);color:var(--text)}
 #tree:focus{outline:none}
 .tree-item.drop-target{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
 .tree-item .chev{width:14px;height:14px;flex:none;transition:transform .12s;color:var(--faint)}
 .tree-item.open .chev{transform:rotate(90deg)}
 .tree-item .label{overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 .tree-item.file{padding-left:26px}
-.tree-item.pinned{background:rgba(138,92,245,.13);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
-.tree-item.pinned:hover{background:rgba(138,92,245,.2)}
-.tree-item.pinned.active{background:var(--accent-soft)}
-.tree-item .pin-icon{flex:none;width:12px;height:12px;color:var(--link);opacity:.85}
+/* groups: named sections at the top of a folder (sidebar only) */
+.tree-group{display:flex;align-items:center;gap:4px;padding:6px 8px 2px;border-radius:5px;cursor:pointer;user-select:none;font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--link)}
+.tree-group:hover{background:var(--hover)}
+.tree-group .chev{width:12px;height:12px;flex:none;transition:transform .12s;color:var(--faint)}
+.tree-group.open .chev{transform:rotate(90deg)}
+.tree-group .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.tree-group .g-count{font-weight:400;color:var(--faint);letter-spacing:0}
+.tree-group-body{margin:0 0 6px 9px;padding-left:3px;border-left:2px solid rgba(138,92,245,.35)}
+.tree-group-empty{padding:3px 8px 3px 14px;font-size:12.5px;color:var(--faint);font-style:italic}
+.tree-group.drop-target,.tree-group-body.drop-target{background:var(--accent-soft)}
+.tree-item.drop-before,.tree-group.drop-before{box-shadow:inset 0 2px 0 var(--accent)}
+.tree-item.drop-after,.tree-group.drop-after{box-shadow:inset 0 -2px 0 var(--accent)}
 .tree-item.other .label{color:#8d8d8d}
 .tree-item.other:hover .label,.tree-item.other.active .label{color:var(--text)}
 .ext-badge{flex:none;font-size:9.5px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;color:var(--faint);background:var(--bg3);border-radius:3px;padding:0 4px;line-height:15px}
@@ -427,7 +435,6 @@ const IMG_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
 const TEXT_PREVIEW_MAX = 2 * 1024 * 1024;
 
 const ICONS = {
-  pin:'<svg class="pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
   files:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
   search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
   newNote:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
@@ -496,7 +503,7 @@ const S = {
   mode: localStorage.getItem('mdv.viewMode') === 'read' ? 'read' : 'live',   // 'live' = Live Preview (editable), 'read' = Reading view
   source: localStorage.getItem('mdv.source') === '1',                          // show raw Markdown instead of Live Preview
   history: [], hpos: -1,
-  expanded: new Set(), pinned: new Set(), selectedDir: '', recent: [],
+  expanded: new Set(), groups: {}, selectedDir: '', recent: [],
   sel: new Set(), selAnchor: null, undo: [], redo: [],   // sidebar multi-selection; undo/redo of moves and renames
   showAll: localStorage.getItem('mdv.showAll') !== '0',
   theme: localStorage.getItem('mdv.theme') === 'dark' ? 'dark' : 'paper',   // 'paper' = white page, black text (Word style); 'dark' = all dark
@@ -544,7 +551,7 @@ async function start() {
   $('#vault-name').title = S.rootAbs + ' — click to change folder';
   try { S.expanded = new Set(JSON.parse(localStorage.getItem(key('expanded')) || '[]')); } catch { S.expanded = new Set(); }
   try { S.recent = JSON.parse(localStorage.getItem(key('recent')) || '[]').filter(p => S.files.has(p)); } catch { S.recent = []; }
-  try { S.pinned = new Set(JSON.parse(localStorage.getItem(key('pinned')) || '[]')); } catch { S.pinned = new Set(); }
+  loadGroups();
   updateCounts();
   renderTree(); showEmpty();
   const last = localStorage.getItem(key('last'));
@@ -835,28 +842,43 @@ function renderNode(node, filter) {
   const frag = document.createDocumentFragment();
   const dirSort = S.sort === 'name-desc' ? SORTS['name-desc'][1] : SORTS['name-asc'][1];
   const dirs = [...node.dirs.values()].sort(dirSort);
-  const sorted = node.files.slice().sort(SORTS[S.sort][1]);
-  const pinned = sorted.filter(f => S.pinned.has(f.path)), files = sorted.filter(f => !S.pinned.has(f.path));
+  const files = node.files.slice().sort(SORTS[S.sort][1]);
   const fileRow = f => {
     const row = document.createElement('div');
-    const pin = S.pinned.has(f.path);
-    row.className = 'tree-item file' + (f.isMd ? '' : ' other') + (pin ? ' pinned' : '') + (S.active === f.path ? ' active' : '') + (S.sel.has(f.path) ? ' multi' : '');
+    row.className = 'tree-item file' + (f.isMd ? '' : ' other') + (S.active === f.path ? ' active' : '') + (S.sel.has(f.path) ? ' multi' : '');
     row.dataset.path = f.path; row.draggable = true;
-    row.title = f.isMd ? f.path + (pin ? '\nPinned (right-click to unpin)' : '') : `${f.path}\n${fmtSize(f.size)} · modified ${fmtDate(f.mtime)}\nDouble-click to open in its app`;
-    row.innerHTML = `<span class="label">${esc(f.isMd ? f.name : stripExt(f.fname))}</span>` + (f.isMd ? '' : `<span class="ext-badge">${esc(f.ext || 'file')}</span>`) + (pin ? ICONS.pin : '');
-    return row;
+    row.title = f.isMd ? f.path : `${f.path}\n${fmtSize(f.size)} · modified ${fmtDate(f.mtime)}\nDouble-click to open in its app`;
+    row.innerHTML = `<span class="label">${esc(f.isMd ? f.name : stripExt(f.fname))}</span>` + (f.isMd ? '' : `<span class="ext-badge">${esc(f.ext || 'file')}</span>`);
+    return [row];
   };
-  for (const f of pinned) frag.append(fileRow(f));
-  for (const d of dirs) {
+  const dirRows = d => {
     const open = !!filter || S.expanded.has(d.path);
     const row = document.createElement('div');
     row.className = 'tree-item folder' + (open ? ' open' : '') + (S.selectedDir === d.path ? ' selected' : '') + (S.sel.has(d.path) ? ' multi' : '');
     row.dataset.dir = d.path; row.title = d.path; row.draggable = true;
     row.innerHTML = ICONS.chev + `<span class="label">${esc(d.name)}</span>`;
-    frag.append(row);
-    if (open) { const kids = document.createElement('div'); kids.className = 'tree-children'; kids.append(renderNode(d, filter)); frag.append(kids); }
+    if (!open) return [row];
+    const kids = document.createElement('div'); kids.className = 'tree-children'; kids.append(renderNode(d, filter));
+    return [row, kids];
+  };
+  const rowsOf = new Map([...dirs.map(d => [d.path, () => dirRows(d)]), ...files.map(f => [f.path, () => fileRow(f)])]);
+  // the folder's groups come first, each with its items in the order you arranged them (not while filtering)
+  const used = new Set();
+  if (!filter) for (const g of groupsOf(node.path)) {
+    const members = g.items.filter(p => rowsOf.has(p) && !used.has(p)); members.forEach(p => used.add(p));
+    const head = document.createElement('div');
+    head.className = 'tree-group' + (g.collapsed ? '' : ' open'); head.dataset.gid = g.id; head.dataset.parent = node.path; head.draggable = true;
+    head.title = `Group “${g.name}”. Only changes how the sidebar looks.\nDrag files or folders onto it to add them, drag the group to reorder groups, right-click for options.`;
+    head.innerHTML = ICONS.chev + `<span class="label">${esc(g.name)}</span><span class="g-count">${members.length}</span>`;
+    frag.append(head);
+    if (g.collapsed) continue;
+    const body = document.createElement('div'); body.className = 'tree-group-body'; body.dataset.gid = g.id; body.dataset.parent = node.path;
+    if (members.length) for (const p of members) body.append(...rowsOf.get(p)());
+    else body.innerHTML = '<div class="tree-group-empty">Drag files or folders here</div>';
+    frag.append(body);
   }
-  for (const f of files) frag.append(fileRow(f));
+  for (const d of dirs) if (!used.has(d.path)) frag.append(...dirRows(d));
+  for (const f of files) if (!used.has(f.path)) frag.append(...fileRow(f));
   return frag;
 }
 const stripExt = n => n.replace(/\.[^.]+$/, '') || n;
@@ -873,8 +895,85 @@ function revealActive() {
   expandTo(S.active); renderTree();
   $('#tree .tree-item.active')?.scrollIntoView({ block: 'center' });
 }
-function savePinned() { localStorage.setItem(key('pinned'), JSON.stringify([...S.pinned])); }
-function togglePin(path) { if (S.pinned.has(path)) S.pinned.delete(path); else S.pinned.add(path); savePinned(); renderTree(); }
+
+/* ---------- groups: named sections at the top of a folder ----------
+   Sidebar only: nothing on disk changes. Kept per notes folder in localStorage: { folderPath: [{ id, name, collapsed, items: [paths] }] }.
+   Group changes are undo steps like moves (Ctrl+Z). */
+const newGroupObj = name => ({ id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, collapsed: false, items: [] });
+const groupsOf = dir => S.groups[dir] || [];
+const findGroup = (dir, id) => groupsOf(dir).find(g => g.id === id);
+const groupOfItem = p => groupsOf(dirname(p)).find(g => g.items.includes(p));
+function saveGroups() { localStorage.setItem(key('groups'), JSON.stringify(S.groups)); }
+function loadGroups() {
+  let g = null; try { g = JSON.parse(localStorage.getItem(key('groups')) || 'null'); } catch {}
+  if (g && typeof g === 'object') S.groups = g;
+  else {   // first run: the old "Pin to top of folder" pins become a "Pinned" group in each folder
+    S.groups = {};
+    let pins = []; try { pins = JSON.parse(localStorage.getItem(key('pinned')) || '[]'); } catch {}
+    for (const p of pins) { const gs = (S.groups[dirname(p)] ||= []); if (!gs.length) gs.push(newGroupObj('Pinned')); gs[0].items.push(p); }
+    saveGroups();
+  }
+  localStorage.removeItem(key('pinned'));
+}
+function changeGroups(label, fn) {
+  const before = JSON.stringify(S.groups);
+  fn();
+  for (const [d, gs] of Object.entries(S.groups)) if (!gs.length) delete S.groups[d];
+  const after = JSON.stringify(S.groups);
+  if (after === before) return false;
+  S.undo.push({ label, groups: [before, after] }); if (S.undo.length > 100) S.undo.shift(); S.redo = [];
+  saveGroups(); renderTree(); return true;
+}
+// put items of folder dir into a group: before or after another item of it, or at the end
+function placeInGroup(dir, gid, paths, anchor = null, after = false) {
+  const g = findGroup(dir, gid); if (!g || !paths.length || paths.includes(anchor)) return;
+  for (const x of groupsOf(dir)) x.items = x.items.filter(p => !paths.includes(p));
+  let i = anchor != null ? g.items.indexOf(anchor) : -1;
+  g.items.splice(i < 0 ? g.items.length : i + (after ? 1 : 0), 0, ...paths);
+}
+function forgetInGroups(path) {   // something was deleted
+  for (const d of Object.keys(S.groups)) if (d === path || d.startsWith(path + '/')) delete S.groups[d];
+  for (const gs of Object.values(S.groups)) for (const g of gs) g.items = g.items.filter(p => p !== path && !p.startsWith(path + '/'));
+}
+async function newGroup(dir, paths = []) {
+  const name = (await askText(`New group in “${dir || S.rootName}”`, 'New group') || '').trim(); if (!name) return;
+  if (dir) { S.expanded.add(dir); saveExpanded(); }
+  changeGroups(`new group “${name}”`, () => { const g = newGroupObj(name); (S.groups[dir] ||= []).push(g); placeInGroup(dir, g.id, paths); });
+}
+async function renameGroup(dir, id) {
+  const g = findGroup(dir, id); if (!g) return;
+  const name = (await askText('Rename group', g.name) || '').trim(); if (!name || name === g.name) return;
+  changeGroups(`rename of group “${g.name}”`, () => { findGroup(dir, id).name = name; });
+}
+function moveGroup(dir, id, delta) {
+  changeGroups('reorder of groups', () => { const gs = groupsOf(dir), i = gs.findIndex(g => g.id === id), j = i + delta; if (i < 0 || j < 0 || j >= gs.length) return; gs.splice(j, 0, gs.splice(i, 1)[0]); });
+}
+function removeGroup(dir, id) {
+  const g = findGroup(dir, id); if (!g) return;
+  if (changeGroups(`removal of group “${g.name}”`, () => { S.groups[dir] = groupsOf(dir).filter(x => x.id !== id); })) toast(`Removed group “${g.name}”. Its items are still in the folder. Press Ctrl+Z to undo.`, 3500);
+}
+function ungroup(paths) { changeGroups('remove from group', () => { for (const p of paths) for (const g of groupsOf(dirname(p))) g.items = g.items.filter(x => x !== p); }); }
+function groupMenu(dir, id) {
+  const gs = groupsOf(dir), i = gs.findIndex(g => g.id === id);
+  return [
+    { label: 'Rename group…', action: () => renameGroup(dir, id) },
+    { label: 'New group…', action: () => newGroup(dir) },
+    ...(i > 0 ? [{ label: 'Move group up', action: () => moveGroup(dir, id, -1) }] : []),
+    ...(i < gs.length - 1 ? [{ label: 'Move group down', action: () => moveGroup(dir, id, 1) }] : []),
+    '-',
+    { label: 'Remove group (keeps its files)', danger: true, action: () => removeGroup(dir, id) },
+  ];
+}
+// "Add to group" entries for a file or folder (and the rest of the selection in the same folder)
+function groupItemsFor(path) {
+  const dir = dirname(path), paths = targetsFor(path).filter(p => dirname(p) === dir), cur = groupOfItem(path);
+  const what = paths.length === 1 ? 'this' : plural(paths.length);
+  return [
+    ...groupsOf(dir).filter(g => g !== cur || paths.length > 1).map(g => ({ label: `Add ${paths.length === 1 ? '' : what + ' '}to group “${g.name}”`, action: () => changeGroups(`add to group “${g.name}”`, () => placeInGroup(dir, g.id, paths)) })),
+    { label: `New group with ${what}…`, action: () => newGroup(dir, paths) },
+    ...(cur ? [{ label: `Remove ${paths.length === 1 ? '' : what + ' '}from group “${cur.name}”`, action: () => ungroup(paths) }] : []),
+  ];
+}
 function setTheme(t) { S.theme = t; localStorage.setItem('mdv.theme', t); document.body.classList.toggle('paper', t === 'paper'); if (ED) ED.view.requestMeasure(); }
 function saveExpanded() { localStorage.setItem(key('expanded'), JSON.stringify([...S.expanded])); }
 function expandTo(path) { let d = dirname(path); while (d) { S.expanded.add(d); d = dirname(d); } saveExpanded(); }
@@ -1248,7 +1347,9 @@ function remapPath(from, to) {
   if (S.active) S.active = m(S.active);
   S.history = S.history.map(m); S.recent = S.recent.map(m);
   S.expanded = new Set([...S.expanded].map(m)); saveExpanded();
-  S.pinned = new Set([...S.pinned].map(m)); savePinned();
+  const ng = {};   // groups follow their items; an item moved to another folder leaves its group
+  for (const [d, gs] of Object.entries(S.groups)) { const nd = m(d); ng[nd] = gs.map(g => ({ ...g, items: g.items.map(m).filter(p => dirname(p) === nd) })); }
+  S.groups = ng; saveGroups();
   S.selectedDir = m(S.selectedDir);
   S.sel = new Set([...S.sel].map(m));
   S.contents = new Map([...S.contents].map(([k, v]) => [m(k), v]));
@@ -1303,8 +1404,9 @@ function moveError(r, label) {
   toast(r.done.length ? `${r.failed} item${r.failed === 1 ? '' : 's'} couldn't be moved: ${why}` : `Could not ${label}: ${why}`, 5000);
 }
 async function movePaths(pairs, label, undoLabel) {
+  const gb = JSON.stringify(S.groups);
   const r = await doMoves(pairs);
-  if (r.done.length) { S.undo.push({ label: undoLabel, moves: r.done }); if (S.undo.length > 100) S.undo.shift(); S.redo = []; }
+  if (r.done.length) { S.undo.push({ label: undoLabel, moves: r.done, groups: [gb, JSON.stringify(S.groups)] }); if (S.undo.length > 100) S.undo.shift(); S.redo = []; }
   if (r.err) moveError(r, label);
   return r.done.length;
 }
@@ -1313,9 +1415,12 @@ async function undoRedo(redo) {
   const from = redo ? S.redo : S.undo, to = redo ? S.undo : S.redo;
   const step = from.pop();
   if (!step) return toast(redo ? 'Nothing to redo' : 'Nothing to undo', 1500);
-  const pairs = redo ? step.moves : step.moves.slice().reverse().map(([a, b]) => [b, a]);
-  const r = await doMoves(pairs);
-  if (r.err) { moveError(r, redo ? 'redo' : 'undo'); if (!r.done.length) return; }
+  if (step.moves) {
+    const pairs = redo ? step.moves : step.moves.slice().reverse().map(([a, b]) => [b, a]);
+    const r = await doMoves(pairs);
+    if (r.err) { moveError(r, redo ? 'redo' : 'undo'); if (!r.done.length) return; }
+  }
+  if (step.groups) { S.groups = JSON.parse(step.groups[redo ? 1 : 0]); saveGroups(); renderTree(); }
   to.push(step);
   toast(`${redo ? 'Redid' : 'Undid'} ${step.label}`, 2200);
 }
@@ -1385,15 +1490,16 @@ async function deleteMany(paths) {
     if (S.cur && (S.cur.path === path || S.cur.path.startsWith(path + '/'))) { clearTimeout(saveTimer); S.cur = null; }
     try { await api('POST', '/api/trash', { path }); } catch { failed++; continue; }
     if (S.active && (S.active === path || S.active.startsWith(path + '/'))) { S.active = null; showEmpty(); }
-    for (const p of [...S.pinned]) if (p === path || p.startsWith(path + '/')) S.pinned.delete(p);
+    forgetInGroups(path);
   }
-  savePinned(); S.sel.clear();
+  saveGroups(); S.sel.clear();
   await refresh(true); renderTree();
   toast(failed ? `${failed} item${failed === 1 ? '' : 's'} couldn't be deleted` : `Moved ${plural(paths.length)} to the Recycle Bin`, 3000);
 }
-function selectionMenu() {
+function selectionMenu(path) {
   const paths = topLevel(S.sel);
   return [
+    ...groupItemsFor(path), '-',
     { label: `Move ${plural(paths.length)} to…  (Ctrl+Shift+M)`, action: () => openMovePicker(paths) },
     { label: 'Clear selection  (Esc)', action: clearSel },
     '-',
@@ -1413,7 +1519,7 @@ async function deletePath(path) {
   try { await api('POST', '/api/trash', { path }); }
   catch (e) { toast('Could not delete: ' + e.message, 5000); return; }
   if (S.active && (S.active === path || S.active.startsWith(path + '/'))) { S.active = null; showEmpty(); }
-  for (const p of [...S.pinned]) if (p === path || p.startsWith(path + '/')) S.pinned.delete(p); savePinned();
+  forgetInGroups(path); saveGroups();
   await refresh(true); renderTree(); toast('Moved to the Recycle Bin');
 }
 function copyPath(path) { navigator.clipboard.writeText(absPath(path)).then(() => toast('Path copied'), () => toast(absPath(path), 6000)); }
@@ -1492,7 +1598,7 @@ function menuAt(btn, items) { const r = btn.getBoundingClientRect(); showMenu(r.
 function fileMenu(path) {
   const e = S.entries.get(path);
   return [
-    ...(e && e.isMd ? [{ label: S.pinned.has(path) ? 'Unpin' : 'Pin to top of folder', action: () => togglePin(path) }, '-'] : []),
+    ...groupItemsFor(path), '-',
     { label: 'Open', action: () => openPath(path) },
     { label: 'Open in default app', action: () => openExternal(path) },
     { label: 'Show in File Explorer', action: () => reveal(path) },
@@ -1509,7 +1615,9 @@ function folderMenu(path) {
   return [
     { label: 'New note', action: () => newNote(path) },
     { label: 'New folder', action: () => newFolder(path) },
+    { label: 'New group inside…', action: () => newGroup(path) },
     '-',
+    ...groupItemsFor(path), '-',
     { label: 'Show in File Explorer', action: () => reveal(path) },
     { label: 'Rename…  (F2)', action: () => renamePath(path) },
     { label: 'Move to…  (Ctrl+Shift+M)', action: () => openMovePicker([path]) },
@@ -1539,14 +1647,54 @@ function toggleTask(idx) {
 }
 
 /* ---------- drag and drop in the tree ---------- */
-let dragPath = null, dragPaths = [], dropDir = null, hoverTimer = null;
-function clearDrop() { document.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')); $('#tree').classList.remove('drop-root'); clearTimeout(hoverTimer); dropDir = null; }
+let dragPath = null, dragPaths = [], dragGroup = null, dropSig = null, hoverTimer = null;
+function clearDrop() { document.querySelectorAll('.drop-target, .drop-before, .drop-after').forEach(el => el.classList.remove('drop-target', 'drop-before', 'drop-after')); $('#tree').classList.remove('drop-root'); clearTimeout(hoverTimer); dropSig = null; }
 function dropTargetFor(el) {
   const row = el.closest('.tree-item');
   if (!row) return { dir: '', row: null };
   if (row.dataset.dir != null) return { dir: row.dataset.dir, row };
   const d = dirname(row.dataset.path);
   return { dir: d, row: d ? document.querySelector(`.tree-item.folder[data-dir="${CSS.escape(d)}"]`) : null };
+}
+// What dropping here would do:
+//  into    move the items into a folder (a real move on disk)
+//  group   put them in a group, at a position (sidebar only; items from another folder are moved into this one first)
+//  ungroup take them out of their group (dropped on an ungrouped file of the same folder)
+//  gorder  reorder groups (a group header was dragged)
+function dropIntent(e) {
+  const t = e.target;
+  if (dragGroup) {
+    const body = t.closest('.tree-group-body'), h = t.closest('.tree-group') || body?.previousElementSibling;
+    if (!h || !h.classList.contains('tree-group') || h.dataset.parent !== dragGroup.dir || h.dataset.gid === dragGroup.id) return null;
+    const r = h.getBoundingClientRect();
+    return { kind: 'gorder', el: h, gid: h.dataset.gid, after: !!body || e.clientY > r.top + r.height / 2 };
+  }
+  if (dragPath == null) return null;
+  const head = t.closest('.tree-group');
+  if (head) return groupDrop(head.dataset.parent, head.dataset.gid, null, false, head);
+  const row = t.closest('.tree-item');
+  const body = row ? (row.parentElement.classList.contains('tree-group-body') ? row.parentElement : null) : t.closest('.tree-group-body');
+  if (body) {
+    if (!row) return groupDrop(body.dataset.parent, body.dataset.gid, null, false, body);
+    const r = row.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
+    // on a folder, the middle of the row means "into the folder"; its top and bottom edges mean "next to it"
+    if (row.dataset.dir == null || y < .25 || y > .75) return groupDrop(body.dataset.parent, body.dataset.gid, rowKey(row), y > .5, row);
+  }
+  const { dir, row: drow } = dropTargetFor(t);
+  if (row && row.dataset.path != null && !body && dragPaths.every(p => dirname(p) === dir) && dragPaths.some(p => groupOfItem(p))) return { kind: 'ungroup', el: row };
+  return canDrop(dir) ? { kind: 'into', dir, el: drow } : null;
+}
+function groupDrop(dir, gid, anchor, after, el) {
+  if (!dragPaths.every(p => dir !== p && !dir.startsWith(p + '/')) || (anchor != null && dragPaths.includes(anchor))) return null;
+  return { kind: 'group', dir, gid, anchor, after, el };
+}
+async function dropIntoGroup(paths, it) {
+  paths = topLevel(paths);
+  const outside = paths.filter(p => dirname(p) !== it.dir);
+  if (outside.length) await moveInto(outside, it.dir);
+  const inside = [...paths.filter(p => dirname(p) === it.dir), ...outside.filter(p => !S.entries.has(p)).map(p => join(it.dir, basename(p)))].filter(p => S.entries.has(p));
+  const g = findGroup(it.dir, it.gid); if (!g || !inside.length) return;
+  changeGroups(inside.every(p => g.items.includes(p)) ? `reorder in “${g.name}”` : `add to group “${g.name}”`, () => placeInGroup(it.dir, it.gid, inside, it.anchor, it.after));
 }
 // a drop is allowed when no dragged folder would go inside itself and at least one item would actually move
 function canDrop(dir) { return dragPath != null && dragPaths.every(p => dir !== p && !dir.startsWith(p + '/')) && dragPaths.some(p => dirname(p) !== dir); }
@@ -1604,6 +1752,8 @@ function init() {
   // tree: click = open/preview, double-click = open in its own app
   const tree = $('#tree');
   tree.addEventListener('click', e => {
+    const gh = e.target.closest('.tree-group');   // a group header folds or unfolds the group
+    if (gh) { const g = findGroup(gh.dataset.parent, gh.dataset.gid); if (g) { g.collapsed = !g.collapsed; saveGroups(); renderTree(); } return; }
     const row = e.target.closest('.tree-item'); if (!row) { if (!e.ctrlKey && !e.shiftKey) clearSel(); return; }
     tree.focus({ preventScroll: true });
     const k = rowKey(row);
@@ -1632,14 +1782,18 @@ function init() {
   });
   tree.addEventListener('contextmenu', e => {
     e.preventDefault(); e.stopPropagation();
+    const gh = e.target.closest('.tree-group');
+    if (gh) return showMenu(e.clientX, e.clientY, groupMenu(gh.dataset.parent, gh.dataset.gid));
     const row = e.target.closest('.tree-item');
-    if (row && S.sel.size > 1 && S.sel.has(rowKey(row))) showMenu(e.clientX, e.clientY, selectionMenu());
+    if (row && S.sel.size > 1 && S.sel.has(rowKey(row))) showMenu(e.clientX, e.clientY, selectionMenu(rowKey(row)));
     else if (row && row.dataset.dir != null) showMenu(e.clientX, e.clientY, folderMenu(row.dataset.dir));
     else if (row) showMenu(e.clientX, e.clientY, fileMenu(row.dataset.path));
-    else { const u = undoMenuItems(); showMenu(e.clientX, e.clientY, [{ label: 'New note', action: () => newNote('') }, { label: 'New folder', action: () => newFolder('') }, '-', { label: 'Show in File Explorer', action: () => reveal('') }, ...(u.length ? ['-', ...u] : [])]); }
+    else { const u = undoMenuItems(); showMenu(e.clientX, e.clientY, [{ label: 'New note', action: () => newNote('') }, { label: 'New folder', action: () => newFolder('') }, { label: 'New group…', action: () => newGroup('') }, '-', { label: 'Show in File Explorer', action: () => reveal('') }, ...(u.length ? ['-', ...u] : [])]); }
   });
   $('#panel-files').addEventListener('contextmenu', e => { if (e.target.closest('#tree')) return; e.preventDefault(); showMenu(e.clientX, e.clientY, [{ label: 'New note', action: () => newNote('') }, { label: 'New folder', action: () => newFolder('') }]); });
   tree.addEventListener('dragstart', e => {
+    const gh = e.target.closest('.tree-group');
+    if (gh) { dragGroup = { dir: gh.dataset.parent, id: gh.dataset.gid }; dragPath = null; e.dataTransfer.setData('text/plain', gh.textContent); e.dataTransfer.effectAllowed = 'move'; return; }
     const row = e.target.closest('.tree-item'); if (!row) return;
     dragPath = rowKey(row); dragPaths = targetsFor(dragPath);   // dragging a selected item drags the whole selection
     e.dataTransfer.setData('text/plain', dragPaths.join('\n')); e.dataTransfer.effectAllowed = 'move';
@@ -1650,23 +1804,33 @@ function init() {
     }
   });
   $('#panel-files').addEventListener('dragover', e => {
-    if (dragPath == null) return;
-    const { dir, row } = dropTargetFor(e.target);
-    if (!canDrop(dir)) { clearDrop(); return; }
+    if (dragPath == null && !dragGroup) return;
+    const it = dropIntent(e);
+    if (!it) { clearDrop(); return; }
     e.preventDefault(); e.dataTransfer.dropEffect = 'move';
-    if (dir === dropDir) return;
-    clearDrop(); dropDir = dir;
-    if (row) row.classList.add('drop-target'); else $('#tree').classList.add('drop-root');
-    if (row && row.dataset.dir != null && !S.expanded.has(dir)) hoverTimer = setTimeout(() => { S.expanded.add(dir); saveExpanded(); renderTree(); dropDir = null; }, 700);
+    const sig = [it.kind, it.dir, it.gid, it.anchor, it.after].join('|');
+    if (sig === dropSig) return;
+    clearDrop(); dropSig = sig;
+    if (!it.el) $('#tree').classList.add('drop-root');
+    else it.el.classList.add(it.kind === 'gorder' || it.anchor != null ? (it.after ? 'drop-after' : 'drop-before') : 'drop-target');
+    if (it.kind === 'into' && it.el && it.el.dataset.dir != null && !S.expanded.has(it.dir)) hoverTimer = setTimeout(() => { S.expanded.add(it.dir); saveExpanded(); renderTree(); dropSig = null; }, 700);
   });
   $('#panel-files').addEventListener('drop', async e => {
-    if (dragPath == null) return;
+    if (dragPath == null && !dragGroup) return;
     e.preventDefault();
-    const { dir } = dropTargetFor(e.target); const ok = canDrop(dir), paths = dragPaths;
-    clearDrop(); dragPath = null; dragPaths = [];
-    if (ok) { await moveInto(paths, dir); tree.focus({ preventScroll: true }); }
+    const it = dropIntent(e), paths = dragPaths, grp = dragGroup;
+    clearDrop(); dragPath = null; dragPaths = []; dragGroup = null;
+    if (!it) return;
+    if (it.kind === 'into') await moveInto(paths, it.dir);
+    else if (it.kind === 'group') await dropIntoGroup(paths, it);
+    else if (it.kind === 'ungroup') ungroup(topLevel(paths));
+    else if (it.kind === 'gorder') changeGroups('reorder of groups', () => {
+      const gs = groupsOf(grp.dir), g = gs.splice(gs.findIndex(x => x.id === grp.id), 1)[0];
+      gs.splice(gs.findIndex(x => x.id === it.gid) + (it.after ? 1 : 0), 0, g);
+    });
+    tree.focus({ preventScroll: true });
   });
-  document.addEventListener('dragend', () => { clearDrop(); dragPath = null; dragPaths = []; });
+  document.addEventListener('dragend', () => { clearDrop(); dragPath = null; dragPaths = []; dragGroup = null; });
 
   $('#search-results').addEventListener('click', e => { const r = e.target.closest('.search-result'); if (r) openNote(r.dataset.path); });
 
