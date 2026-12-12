@@ -26,6 +26,40 @@ const argVal = n => { const i = process.argv.indexOf(n); return i > 0 && i < pro
 const TEST_ROOT = argVal('--root'), SELFTEST = argVal('--selftest');
 if (TEST_ROOT || SELFTEST) app.setPath('userData', path.join(os.tmpdir(), 'notes-app-test-profile'));
 
+/* ---------- dev mode: started from source (the "Notes (Dev)" shortcut or npm start), not installed ----------
+   Each start (and Ctrl+R) rebuilds the page from ../index.html, ../lib and ../editor-src, so a change shows up
+   by just reopening the app. main.js changes need a restart. "npm run dev-shortcut" makes the shortcuts. */
+const DEV = !app.isPackaged;
+const DEV_ID = 'local.notes.dev';
+function devRebuild() {
+  const problems = [];
+  try { // rebuild the editor bundle if its source is newer
+    const src = path.join(__dirname, '..', 'editor-src'), out = path.join(__dirname, '..', 'lib', 'editor.js');
+    if (fs.existsSync(src) && fs.statSync(path.join(src, 'editor.js')).mtimeMs > (fs.existsSync(out) ? fs.statSync(out).mtimeMs : 0))
+      require('child_process').execSync('npm run build', { cwd: src, stdio: 'pipe', windowsHide: true });
+  } catch (e) { problems.push('Building the editor failed, so the previous editor is used:\n' + String(e.stderr || e.message).slice(0, 1500)); }
+  try { delete require.cache[require.resolve('./build-web.js')]; require('./build-web.js')(); }
+  catch (e) { problems.push('Copying the page failed, so the previous copy is used:\n' + String(e.message).slice(0, 1500)); }
+  INDEX = null;
+  if (problems.length) dialog.showErrorBox('Notes (Dev)', problems.join('\n\n'));
+}
+async function makeDevShortcuts() {
+  const { nativeImage } = require('electron');
+  // Shortcut icons have to be .ico: wrap a 256-pixel PNG in an .ico header.
+  const png = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png')).resize({ width: 256, height: 256 }).toPNG();
+  const head = Buffer.alloc(22); head.writeUInt16LE(1, 2); head.writeUInt16LE(1, 4); head.writeUInt16LE(1, 10); head.writeUInt16LE(32, 12);
+  head.writeUInt32LE(png.length, 14); head.writeUInt32LE(22, 18);
+  const ico = path.join(app.getPath('userData'), 'notes-dev.ico');
+  fs.mkdirSync(path.dirname(ico), { recursive: true }); fs.writeFileSync(ico, Buffer.concat([head, png]));
+  const opts = { target: process.execPath, args: `"${__dirname}"`, cwd: __dirname, icon: ico, iconIndex: 0, appUserModelId: DEV_ID, description: 'Notes, run from source' };
+  const made = [];
+  for (const dir of [path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'), app.getPath('desktop')]) {
+    const lnk = path.join(dir, 'Notes (Dev).lnk');
+    if (shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', opts)) made.push(lnk);
+  }
+  console.log('Shortcuts:\n' + made.join('\n'));
+}
+
 protocol.registerSchemesAsPrivileged([{ scheme: 'notes', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
 /* ---------- settings ---------- */
@@ -104,7 +138,7 @@ async function handle(req) {
       if (!INDEX) {
         INDEX = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
         // Only the app's own script may run: HTML inside a note can't run scripts or event handlers.
-        const hashes = [...INDEX.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
+        const hashes = [...INDEX.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${crypto.createHash('sha256').update(m[1].replace(/\r\n?/g, '\n')).digest('base64')}'`); // the browser hashes the script with its line endings turned into \n
         CSP = [`default-src 'self'`, `script-src 'self' ${hashes.join(' ')}`, `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: blob: https: http:`,
           `media-src 'self' data: blob: https:`, `font-src 'self' data:`, `connect-src 'self'`, `frame-src 'self'`, `object-src 'self'`, `base-uri 'none'`, `form-action 'none'`].join('; ');
       }
@@ -113,7 +147,7 @@ async function handle(req) {
     if (method === 'GET' && route.startsWith('/lib/')) {
       const libDir = path.join(WEB, 'lib'); const f = path.join(WEB, decodeURIComponent(route));
       if (!f.startsWith(libDir + path.sep) || !fs.existsSync(f)) return reply(404, 'not found');
-      return reply(200, await fsp.readFile(f), typeOf(f), { 'Cache-Control': 'max-age=86400' });
+      return reply(200, await fsp.readFile(f), typeOf(f), { 'Cache-Control': DEV ? 'no-store' : 'max-age=86400' });
     }
     if (!route.startsWith('/api/')) return reply(404, 'not found');
     const tok = req.headers.get('x-token') || u.searchParams.get('t') || '';
@@ -226,7 +260,7 @@ const openExternal = url => { if (/^(https?|mailto):/i.test(url)) shell.openExte
 function createWindow() {
   const b = SELFTEST ? { width: 1280, height: 800 } : loadBounds();
   win = new BrowserWindow({
-    ...b, minWidth: 560, minHeight: 400, title: 'Notes', backgroundColor: '#2b2b2b', show: false, autoHideMenuBar: true,
+    ...b, ...(DEV ? { icon: path.join(__dirname, 'build', 'icon.png') } : {}), minWidth: 560, minHeight: 400, title: 'Notes', backgroundColor: '#2b2b2b', show: false, autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true, plugins: true },
   });
   if (b.maximized) win.maximize();
@@ -256,7 +290,7 @@ function createWindow() {
     if (k === '=' || k === '+') { wc.setZoomLevel(Math.min(wc.getZoomLevel() + 0.5, 4)); e.preventDefault(); }
     else if (k === '-' || k === '_') { wc.setZoomLevel(Math.max(wc.getZoomLevel() - 0.5, -3)); e.preventDefault(); }
     else if (k === '0') { wc.setZoomLevel(0); e.preventDefault(); }
-    else if (k.toLowerCase() === 'r' && !i.shift) { pending = 'reload'; wc.reload(); e.preventDefault(); }
+    else if (k.toLowerCase() === 'r' && !i.shift) { if (DEV) devRebuild(); pending = 'reload'; wc.reload(); e.preventDefault(); }
     else if (k === 'I' && i.shift) { wc.toggleDevTools(); e.preventDefault(); }
   });
   // the usual right-click menu for text (the app's own menus for files and tables still take precedence)
@@ -292,12 +326,15 @@ function runSelfTest(wc) {
 }
 
 /* ---------- start ---------- */
-if (!SELFTEST && !app.requestSingleInstanceLock()) app.quit();
+if (DEV) app.setAppUserModelId(DEV_ID); // so the taskbar groups the window with a pinned "Notes (Dev)"
+if (process.argv.includes('--dev-shortcuts')) app.whenReady().then(makeDevShortcuts).catch(e => console.error(e)).finally(() => app.quit());
+else if (!SELFTEST && !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
     state.root = TEST_ROOT || loadConfig().root || process.env.OneDrive || os.homedir();
     Menu.setApplicationMenu(null);
+    if (DEV) devRebuild();
     protocol.handle('notes', handle);
     createWindow();
   });

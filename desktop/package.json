@@ -9,7 +9,8 @@
   "main": "main.js",
   "scripts": {
     "web": "node build-web.js",
-    "start": "npm run web && electron .",
+    "start": "electron .",
+    "dev-shortcut": "electron . --dev-shortcuts",
     "dist": "npm run web && node build-dist.js"
   },
   "build": {
