@@ -53,6 +53,8 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - **Undo**: Ctrl+Z undoes the last move, rename or group change, and Ctrl+Y (or Ctrl+Shift+Z) redoes it. While you're typing in a note, Ctrl+Z still undoes your typing. Click the sidebar first to undo a file change. Deleting can't be undone this way; restore the item from the Recycle Bin instead.
 - **Rename** (F2, or right-click) changes only the name. The file's extension, such as `.pdf`, stays as it is.
 - To make a **new note or folder**, right-click a folder or an empty part of the sidebar, or press Ctrl+N.
+- **Hide** a file or folder from the sidebar: right-click it (or a selection) and choose *Hide from sidebar*. Everything inside a hidden folder is hidden too, including from the filter box. Nothing on disk changes, and the quick switcher and search still find hidden notes.
+  - To bring something back, type `hidden` in the *Filter by name…* box. Hidden items are listed at the top. Right-click one and choose *Unhide*. Ctrl+Z doesn't unhide.
 - **Groups** arrange a folder in the sidebar. They don't move or change any files.
   - A group is a named section at the top of its folder. A folder can have as many groups as you like, and a group can hold notes, other files and folders. Everything not in a group is listed below the groups in the usual order.
   - To make a group, right-click a file or folder and choose *New group with this…*, or right-click a folder (or an empty part of the sidebar) and choose *New group inside…*. With several items selected, the new group gets all of them.

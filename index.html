@@ -75,6 +75,9 @@ body.no-right #right,body.no-left #left,body.no-left #resizer{display:none}
 .tree-group .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
 .tree-group .g-count{font-weight:400;color:var(--faint);letter-spacing:0}
 .tree-group-body{margin:0 0 6px 9px;padding-left:3px;border-left:2px solid rgba(138,92,245,.35)}
+.hidden-head{padding:6px 8px 2px;font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--faint)}
+.tree-item.hidden-row{padding-left:14px;opacity:.75}
+.tree-item.hidden-row .h-where{color:var(--faint);font-size:12px;margin-left:6px;overflow:hidden;text-overflow:ellipsis}
 .tree-group-empty{padding:3px 8px 3px 14px;font-size:12.5px;color:var(--faint);font-style:italic}
 .tree-group.drop-target,.tree-group-body.drop-target{background:var(--accent-soft)}
 .tree-item.drop-before,.tree-group.drop-before{box-shadow:inset 0 2px 0 var(--accent)}
@@ -503,7 +506,7 @@ const S = {
   mode: localStorage.getItem('mdv.viewMode') === 'read' ? 'read' : 'live',   // 'live' = Live Preview (editable), 'read' = Reading view
   source: localStorage.getItem('mdv.source') === '1',                          // show raw Markdown instead of Live Preview
   history: [], hpos: -1,
-  expanded: new Set(), groups: {}, selectedDir: '', recent: [],
+  expanded: new Set(), groups: {}, hidden: new Set(), selectedDir: '', recent: [],
   sel: new Set(), selAnchor: null, undo: [], redo: [],   // sidebar multi-selection; undo/redo of moves and renames
   showAll: localStorage.getItem('mdv.showAll') !== '0',
   theme: localStorage.getItem('mdv.theme') === 'dark' ? 'dark' : 'paper',   // 'paper' = white page, black text (Word style); 'dark' = all dark
@@ -552,6 +555,7 @@ async function start() {
   try { S.expanded = new Set(JSON.parse(localStorage.getItem(key('expanded')) || '[]')); } catch { S.expanded = new Set(); }
   try { S.recent = JSON.parse(localStorage.getItem(key('recent')) || '[]').filter(p => S.files.has(p)); } catch { S.recent = []; }
   loadGroups();
+  try { S.hidden = new Set(JSON.parse(localStorage.getItem(key('hidden')) || '[]')); } catch { S.hidden = new Set(); }
   updateCounts();
   renderTree(); showEmpty();
   const last = localStorage.getItem(key('last'));
@@ -830,12 +834,13 @@ function buildTree(filter) {
   };
   for (const e of S.entries.values()) {
     if (!S.showAttach && inAttachments(e.path)) continue;
+    if (isHidden(e.path)) continue;
     if (e.dir) { if (S.showAll && !filter) ensure(e.path); continue; }
     if (!S.showAll && !e.isMd) continue;
     if (filter && !e.fname.toLowerCase().includes(filter)) continue;
     ensure(dirname(e.path)).files.push(e);
   }
-  if (!filter) for (const d of S.extraDirs) if (S.showAttach || !inAttachments(d)) ensure(d);
+  if (!filter) for (const d of S.extraDirs) if ((S.showAttach || !inAttachments(d)) && !isHidden(d)) ensure(d);
   return root;
 }
 function renderNode(node, filter) {
@@ -886,9 +891,45 @@ function renderTree() {
   const filter = $('#filter').value.trim().toLowerCase();
   const tree = $('#tree'); const top = tree.parentElement.scrollTop;
   tree.innerHTML = '';
+  if (filter === 'hidden') tree.append(hiddenList());   // the only place hidden items show up
   tree.append(renderNode(buildTree(filter), filter));
   if (!tree.childElementCount) tree.innerHTML = `<div class="empty-note">${filter ? 'Nothing matches' : 'This folder is empty'}</div>`;
   tree.parentElement.scrollTop = top;
+}
+
+/* ---------- hidden items: left out of the sidebar; type "hidden" in the filter box to see them and unhide ---------- */
+const isHidden = p => { for (let x = p; x; x = dirname(x)) if (S.hidden.has(x)) return true; return false; };
+function saveHidden() { localStorage.setItem(key('hidden'), JSON.stringify([...S.hidden])); }
+function hidePaths(paths) {
+  paths = topLevel(paths); if (!paths.length) return;
+  for (const p of paths) S.hidden.add(p);
+  for (const p of [...S.sel]) if (isHidden(p)) S.sel.delete(p);
+  saveHidden(); renderTree();
+  toast(`Hid ${paths.length === 1 ? '“' + basename(paths[0]) + '”' : plural(paths.length)} from the sidebar. To bring ${paths.length === 1 ? 'it' : 'them'} back, type “hidden” in the filter box, right-click and choose Unhide.`, 6000);
+}
+function unhide(path) { S.hidden.delete(path); saveHidden(); renderTree(); toast(`“${basename(path)}” is back in the sidebar`, 2500); }
+function hiddenList() {
+  const frag = document.createDocumentFragment();
+  const items = [...S.hidden].sort((a, b) => collator.compare(a, b));
+  const head = document.createElement('div'); head.className = 'hidden-head';
+  head.textContent = items.length ? `Hidden (${items.length}) · right-click to unhide` : 'Nothing is hidden';
+  frag.append(head);
+  for (const p of items) {
+    const e = S.entries.get(p), isDir = !e || e.dir;
+    const row = document.createElement('div'); row.className = 'tree-item hidden-row' + (isDir ? ' folder' : ''); row.dataset.hidden = p;
+    row.title = p + (e ? '' : '\n(no longer exists)') + '\nRight-click to unhide';
+    row.innerHTML = (isDir ? ICONS.chev : '') + `<span class="label">${esc(e && !isDir ? (e.isMd ? e.name : stripExt(e.fname)) : basename(p))}<span class="h-where">${esc(dirname(p) || S.rootName)}</span></span>` + (e && !isDir && !e.isMd ? `<span class="ext-badge">${esc(e.ext || 'file')}</span>` : '');
+    frag.append(row);
+  }
+  return frag;
+}
+function hiddenMenu(path) {
+  const e = S.entries.get(path);
+  return [
+    { label: 'Unhide', action: () => unhide(path) },
+    ...(e && !e.dir ? [{ label: 'Open', action: () => openPath(path) }] : []),
+    ...(e ? [{ label: 'Show in File Explorer', action: () => reveal(path) }] : []),
+  ];
 }
 function revealActive() {
   if (!S.active) return;
@@ -932,6 +973,7 @@ function placeInGroup(dir, gid, paths, anchor = null, after = false) {
   g.items.splice(i < 0 ? g.items.length : i + (after ? 1 : 0), 0, ...paths);
 }
 function forgetInGroups(path) {   // something was deleted
+  for (const h of [...S.hidden]) if (h === path || h.startsWith(path + '/')) S.hidden.delete(h); saveHidden();
   for (const d of Object.keys(S.groups)) if (d === path || d.startsWith(path + '/')) delete S.groups[d];
   for (const gs of Object.values(S.groups)) for (const g of gs) g.items = g.items.filter(p => p !== path && !p.startsWith(path + '/'));
 }
@@ -1350,6 +1392,7 @@ function remapPath(from, to) {
   const ng = {};   // groups follow their items; an item moved to another folder leaves its group
   for (const [d, gs] of Object.entries(S.groups)) { const nd = m(d); ng[nd] = gs.map(g => ({ ...g, items: g.items.map(m).filter(p => dirname(p) === nd) })); }
   S.groups = ng; saveGroups();
+  S.hidden = new Set([...S.hidden].map(m)); saveHidden();
   S.selectedDir = m(S.selectedDir);
   S.sel = new Set([...S.sel].map(m));
   S.contents = new Map([...S.contents].map(([k, v]) => [m(k), v]));
@@ -1437,7 +1480,7 @@ async function renamePath(path) {
 
 /* ---------- multi-select in the sidebar ---------- */
 const rowKey = row => row.dataset.path ?? row.dataset.dir;
-const visibleKeys = () => [...$('#tree').querySelectorAll('.tree-item')].map(rowKey);
+const visibleKeys = () => [...$('#tree').querySelectorAll('.tree-item:not(.hidden-row)')].map(rowKey);
 function clearSel() { if (!S.sel.size) return; S.sel.clear(); renderTree(); }
 // the selection without anything inside a selected folder (that moves with the folder)
 function topLevel(paths) { const set = new Set(paths); return [...set].filter(p => { for (let d = dirname(p); d; d = dirname(d)) if (set.has(d)) return false; return true; }); }
@@ -1501,6 +1544,7 @@ function selectionMenu(path) {
   return [
     ...groupItemsFor(path), '-',
     { label: `Move ${plural(paths.length)} to…  (Ctrl+Shift+M)`, action: () => openMovePicker(paths) },
+    { label: `Hide ${plural(paths.length)} from sidebar`, action: () => hidePaths(paths) },
     { label: 'Clear selection  (Esc)', action: clearSel },
     '-',
     { label: `Delete ${plural(paths.length)}`, danger: true, action: () => deleteMany(paths) },
@@ -1606,6 +1650,7 @@ function fileMenu(path) {
     { label: 'New note in this folder', action: () => newNote(dirname(path)) },
     { label: 'Rename…  (F2)', action: () => renamePath(path) },
     { label: 'Move to…  (Ctrl+Shift+M)', action: () => openMovePicker([path]) },
+    { label: 'Hide from sidebar', action: () => hidePaths([path]) },
     { label: 'Copy path', action: () => copyPath(path) },
     '-',
     { label: 'Delete', danger: true, action: () => deletePath(path) },
@@ -1621,6 +1666,7 @@ function folderMenu(path) {
     { label: 'Show in File Explorer', action: () => reveal(path) },
     { label: 'Rename…  (F2)', action: () => renamePath(path) },
     { label: 'Move to…  (Ctrl+Shift+M)', action: () => openMovePicker([path]) },
+    { label: 'Hide from sidebar', action: () => hidePaths([path]) },
     { label: 'Copy path', action: () => copyPath(path) },
     '-',
     { label: 'Delete', danger: true, action: () => deletePath(path) },
@@ -1663,6 +1709,7 @@ function dropTargetFor(el) {
 //  gorder  reorder groups (a group header was dragged)
 function dropIntent(e) {
   const t = e.target;
+  if (t.closest('.hidden-row, .hidden-head')) return null;
   if (dragGroup) {
     const body = t.closest('.tree-group-body'), h = t.closest('.tree-group') || body?.previousElementSibling;
     if (!h || !h.classList.contains('tree-group') || h.dataset.parent !== dragGroup.dir || h.dataset.gid === dragGroup.id) return null;
@@ -1752,6 +1799,8 @@ function init() {
   // tree: click = open/preview, double-click = open in its own app
   const tree = $('#tree');
   tree.addEventListener('click', e => {
+    const hr = e.target.closest('.hidden-row');   // the hidden list: click opens a file, nothing else
+    if (hr) { const ent = S.entries.get(hr.dataset.hidden); if (ent && !ent.dir) openPath(ent.path); return; }
     const gh = e.target.closest('.tree-group');   // a group header folds or unfolds the group
     if (gh) { const g = findGroup(gh.dataset.parent, gh.dataset.gid); if (g) { g.collapsed = !g.collapsed; saveGroups(); renderTree(); } return; }
     const row = e.target.closest('.tree-item'); if (!row) { if (!e.ctrlKey && !e.shiftKey) clearSel(); return; }
@@ -1776,12 +1825,15 @@ function init() {
     } else if (row.dataset.path !== S.active) openPath(row.dataset.path);
   });
   tree.addEventListener('dblclick', e => {
-    const row = e.target.closest('.tree-item.file'); if (!row) return;
+    const row = e.target.closest('.tree-item.file:not(.hidden-row)'); if (!row) return;
     const ent = S.entries.get(row.dataset.path);
     if (ent && !ent.isMd) openExternal(ent.path);
   });
   tree.addEventListener('contextmenu', e => {
     e.preventDefault(); e.stopPropagation();
+    const hr = e.target.closest('.hidden-row');
+    if (hr) return showMenu(e.clientX, e.clientY, hiddenMenu(hr.dataset.hidden));
+    if (e.target.closest('.hidden-head')) return;
     const gh = e.target.closest('.tree-group');
     if (gh) return showMenu(e.clientX, e.clientY, groupMenu(gh.dataset.parent, gh.dataset.gid));
     const row = e.target.closest('.tree-item');
