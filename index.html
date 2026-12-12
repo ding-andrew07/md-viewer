@@ -60,6 +60,8 @@ body.no-right #right,body.no-left #left,body.no-left #resizer{display:none}
 .tree-item.active{background:var(--accent-soft);color:var(--text)}
 .tree-item.folder{color:var(--text)}
 .tree-item.folder.selected:not(.active){box-shadow:inset 0 0 0 1px #444}
+.tree-item.multi,.tree-item.multi.pinned,.tree-item.multi.active{background:rgba(138,92,245,.32);color:var(--text)}
+#tree:focus{outline:none}
 .tree-item.drop-target{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
 .tree-item .chev{width:14px;height:14px;flex:none;transition:transform .12s;color:var(--faint)}
 .tree-item.open .chev{transform:rotate(90deg)}
@@ -295,7 +297,10 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
 #modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;justify-content:center;align-items:flex-start;padding-top:12vh;z-index:40}
 #modal{width:min(620px,92vw);background:var(--bg2);border:1px solid #444;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5);overflow:hidden}
 #modal-title{padding:12px 14px 0;font-size:13px;color:var(--muted);line-height:1.5}
-#modal-input{width:100%;background:transparent;border:0;border-bottom:1px solid var(--border);color:var(--text);font:inherit;font-size:16px;padding:13px 14px;outline:none}
+#modal-inrow{display:flex;align-items:center;border-bottom:1px solid var(--border)}
+#modal-inrow[hidden]{display:none}
+#modal-suffix{padding-right:14px;color:var(--faint);font-size:16px;white-space:nowrap}
+#modal-input{flex:1;min-width:0;background:transparent;border:0;color:var(--text);font:inherit;font-size:16px;padding:13px 14px;outline:none}
 #modal-list{max-height:50vh;overflow:auto;padding:4px}
 #modal-buttons{display:flex;justify-content:flex-end;gap:8px;padding:14px}
 .m-item{padding:7px 10px;border-radius:6px;cursor:pointer}
@@ -321,7 +326,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
     </div>
     <div class="side-panel" id="panel-files">
       <input id="filter" placeholder="Filter by name…" autocomplete="off">
-      <div id="tree"></div>
+      <div id="tree" tabindex="0"></div>
     </div>
     <div class="side-panel" id="panel-search" hidden>
       <input id="search-input" placeholder="Search note contents…" autocomplete="off">
@@ -394,7 +399,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
 <div id="modal-bg" hidden>
   <div id="modal">
     <div id="modal-title" hidden></div>
-    <input id="modal-input" autocomplete="off">
+    <div id="modal-inrow"><input id="modal-input" autocomplete="off"><span id="modal-suffix"></span></div>
     <div id="modal-list"></div>
     <div id="modal-buttons" hidden></div>
     <div id="modal-hint"></div>
@@ -492,6 +497,7 @@ const S = {
   source: localStorage.getItem('mdv.source') === '1',                          // show raw Markdown instead of Live Preview
   history: [], hpos: -1,
   expanded: new Set(), pinned: new Set(), selectedDir: '', recent: [],
+  sel: new Set(), selAnchor: null, undo: [], redo: [],   // sidebar multi-selection; undo/redo of moves and renames
   showAll: localStorage.getItem('mdv.showAll') !== '0',
   theme: localStorage.getItem('mdv.theme') === 'dark' ? 'dark' : 'paper',   // 'paper' = white page, black text (Word style); 'dark' = all dark
   showAttach: localStorage.getItem('mdv.showAttach') === '1',   // Attachments folders are hidden unless this is on
@@ -533,6 +539,7 @@ async function start() {
     $('#welcome').hidden = false; return;
   }
   S.cur = null; S.active = null; S.history = []; S.hpos = -1; S.contents.clear(); S.indexed = false;
+  S.sel.clear(); S.selAnchor = null; S.undo = []; S.redo = [];
   $('#vault-name').innerHTML = ICONS.vault + '<span>' + esc(S.rootName) + '</span>';
   $('#vault-name').title = S.rootAbs + ' — click to change folder';
   try { S.expanded = new Set(JSON.parse(localStorage.getItem(key('expanded')) || '[]')); } catch { S.expanded = new Set(); }
@@ -556,6 +563,7 @@ async function refresh(quiet = false) {
   const before = [...S.entries.keys()].join('\n');
   try { await loadTree(); } catch (e) { if (!quiet) toast('Rescan failed: ' + e.message); return; }
   if (S.active && !S.entries.has(S.active)) { S.cur = null; S.active = null; showEmpty(); }
+  for (const p of S.sel) if (!S.entries.has(p) && !S.extraDirs.has(p)) S.sel.delete(p);
   const changed = before !== [...S.entries.keys()].join('\n');
   if (changed || !quiet) { renderTree(); updateCounts(); }
   if (changed) { indexMissing(); }
@@ -832,7 +840,7 @@ function renderNode(node, filter) {
   const fileRow = f => {
     const row = document.createElement('div');
     const pin = S.pinned.has(f.path);
-    row.className = 'tree-item file' + (f.isMd ? '' : ' other') + (pin ? ' pinned' : '') + (S.active === f.path ? ' active' : '');
+    row.className = 'tree-item file' + (f.isMd ? '' : ' other') + (pin ? ' pinned' : '') + (S.active === f.path ? ' active' : '') + (S.sel.has(f.path) ? ' multi' : '');
     row.dataset.path = f.path; row.draggable = true;
     row.title = f.isMd ? f.path + (pin ? '\nPinned (right-click to unpin)' : '') : `${f.path}\n${fmtSize(f.size)} · modified ${fmtDate(f.mtime)}\nDouble-click to open in its app`;
     row.innerHTML = `<span class="label">${esc(f.isMd ? f.name : stripExt(f.fname))}</span>` + (f.isMd ? '' : `<span class="ext-badge">${esc(f.ext || 'file')}</span>`) + (pin ? ICONS.pin : '');
@@ -842,7 +850,7 @@ function renderNode(node, filter) {
   for (const d of dirs) {
     const open = !!filter || S.expanded.has(d.path);
     const row = document.createElement('div');
-    row.className = 'tree-item folder' + (open ? ' open' : '') + (S.selectedDir === d.path ? ' selected' : '');
+    row.className = 'tree-item folder' + (open ? ' open' : '') + (S.selectedDir === d.path ? ' selected' : '') + (S.sel.has(d.path) ? ' multi' : '');
     row.dataset.dir = d.path; row.title = d.path; row.draggable = true;
     row.innerHTML = ICONS.chev + `<span class="label">${esc(d.name)}</span>`;
     frag.append(row);
@@ -1242,6 +1250,7 @@ function remapPath(from, to) {
   S.expanded = new Set([...S.expanded].map(m)); saveExpanded();
   S.pinned = new Set([...S.pinned].map(m)); savePinned();
   S.selectedDir = m(S.selectedDir);
+  S.sel = new Set([...S.sel].map(m));
   S.contents = new Map([...S.contents].map(([k, v]) => [m(k), v]));
   if (S.active) localStorage.setItem(key('last'), S.active);
 }
@@ -1277,20 +1286,123 @@ async function newFolder(parent) {
     await refresh(true); renderTree();
   } catch (e) { toast('Could not create folder: ' + e.message); }
 }
-async function movePath(from, to, label) {
-  if (from === to) return false;
-  if (S.cur && (S.cur.path === from || S.cur.path.startsWith(from + '/'))) await saveNow();
-  try { await api('POST', '/api/rename', { from, to }); }
-  catch (e) { toast((e.status === 409 ? 'Something with that name is already there' : 'Could not ' + label + ': ' + e.message), 4000); return false; }
-  remapPath(from, to); await afterPathChange(); return true;
+// Each move or rename is one undo step (Ctrl+Z), however many files it moved. Deleting isn't undoable here: it goes to the Recycle Bin.
+async function doMoves(pairs) {
+  pairs = pairs.filter(([f, t]) => f !== t);
+  if (S.cur && pairs.some(([f]) => S.cur.path === f || S.cur.path.startsWith(f + '/'))) await saveNow();
+  const done = []; let err = null;
+  for (const [from, to] of pairs) {
+    try { await api('POST', '/api/rename', { from, to }); remapPath(from, to); done.push([from, to]); }
+    catch (e) { err = e; }
+  }
+  if (done.length) await afterPathChange();
+  return { done, err, failed: pairs.length - done.length };
+}
+function moveError(r, label) {
+  const why = r.err.status === 409 ? 'something with that name is already there' : r.err.status === 404 ? 'it no longer exists' : r.err.message;
+  toast(r.done.length ? `${r.failed} item${r.failed === 1 ? '' : 's'} couldn't be moved: ${why}` : `Could not ${label}: ${why}`, 5000);
+}
+async function movePaths(pairs, label, undoLabel) {
+  const r = await doMoves(pairs);
+  if (r.done.length) { S.undo.push({ label: undoLabel, moves: r.done }); if (S.undo.length > 100) S.undo.shift(); S.redo = []; }
+  if (r.err) moveError(r, label);
+  return r.done.length;
+}
+async function movePath(from, to, label) { return !!(await movePaths([[from, to]], label, label === 'rename' ? `rename “${basename(from)}”` : `move “${basename(from)}”`)); }
+async function undoRedo(redo) {
+  const from = redo ? S.redo : S.undo, to = redo ? S.undo : S.redo;
+  const step = from.pop();
+  if (!step) return toast(redo ? 'Nothing to redo' : 'Nothing to undo', 1500);
+  const pairs = redo ? step.moves : step.moves.slice().reverse().map(([a, b]) => [b, a]);
+  const r = await doMoves(pairs);
+  if (r.err) { moveError(r, redo ? 'redo' : 'undo'); if (!r.done.length) return; }
+  to.push(step);
+  toast(`${redo ? 'Redid' : 'Undid'} ${step.label}`, 2200);
 }
 async function renamePath(path) {
   const e = S.entries.get(path); const isDir = !e || e.dir;
-  const cur = isDir ? basename(path) : e.isMd ? e.name : e.fname;
-  let nn = sanitizeName(await askText(`Rename ${isDir ? 'folder' : 'file'}`, cur) || '');
-  if (!nn || nn === cur) return;
-  if (e && e.isMd) nn = stripMd(nn) + '.md';
-  if (await movePath(path, join(dirname(path), nn), 'rename') && e && e.isMd) toast('Renamed. Links in other notes that use the old name were not updated.', 4500);
+  // a file's extension stays as it is: only the name before it can be changed
+  const full = isDir ? basename(path) : e.fname, stem = isDir ? full : stripExt(full), ext = full.slice(stem.length);
+  let nn = sanitizeName(await askText(`Rename ${isDir ? 'folder' : 'file'}`, stem, ext) || '');
+  if (ext && nn.toLowerCase().endsWith(ext.toLowerCase())) nn = nn.slice(0, -ext.length).trim();   // typed the extension anyway
+  if (!nn || nn === stem) return;
+  if (await movePath(path, join(dirname(path), nn + ext), 'rename'))
+    toast('Renamed. Press Ctrl+Z to undo.' + (e && e.isMd ? ' Links in other notes that use the old name were not updated.' : ''), 4500);
+}
+
+/* ---------- multi-select in the sidebar ---------- */
+const rowKey = row => row.dataset.path ?? row.dataset.dir;
+const visibleKeys = () => [...$('#tree').querySelectorAll('.tree-item')].map(rowKey);
+function clearSel() { if (!S.sel.size) return; S.sel.clear(); renderTree(); }
+// the selection without anything inside a selected folder (that moves with the folder)
+function topLevel(paths) { const set = new Set(paths); return [...set].filter(p => { for (let d = dirname(p); d; d = dirname(d)) if (set.has(d)) return false; return true; }); }
+// what a sidebar action applies to: the selection if the item is part of it, otherwise just the item
+const targetsFor = path => S.sel.has(path) ? topLevel(S.sel) : [path];
+// what the keyboard shortcuts apply to: the selection, else the open file, else the selected folder
+const keyTargets = () => S.sel.size ? topLevel(S.sel) : S.active ? [S.active] : S.selectedDir ? [S.selectedDir] : [];
+const plural = n => `${n} item${n === 1 ? '' : 's'}`;
+async function moveInto(paths, dir) {
+  const pairs = topLevel(paths).filter(p => dirname(p) !== dir && dir !== p && !dir.startsWith(p + '/')).map(p => [p, join(dir, basename(p))]);
+  if (!pairs.length) return;
+  S.expanded.add(dir); saveExpanded();
+  const n = await movePaths(pairs, 'move', pairs.length === 1 ? `move “${basename(pairs[0][0])}”` : `move of ${plural(pairs.length)}`);
+  if (n) toast(`Moved ${n === 1 ? '' : plural(n) + ' '}to ${dir || S.rootName}. Press Ctrl+Z to undo.`, 2500);
+}
+// Move to… : pick a folder from a filterable list
+function openMovePicker(paths) {
+  paths = topLevel(paths); if (!paths.length) return toast('Select files or folders in the sidebar first', 2000);
+  const dirs = ['', ...[...S.entries.values()].filter(e => e.dir).map(e => e.path), ...S.extraDirs]
+    .filter((d, i, a) => a.indexOf(d) === i && (S.showAttach || !inAttachments(d)))
+    .filter(d => paths.every(p => d !== p && !d.startsWith(p + '/')))
+    .sort((a, b) => collator.compare(a, b));
+  modal = { mode: 'move', sel: 0, items: [], dirs, paths };
+  openModalBase({ title: esc(`Move ${paths.length === 1 ? '“' + basename(paths[0]) + '”' : plural(paths.length)} to…`), placeholder: 'Type to find a folder…',
+    hint: '<span class="kbd">↑↓</span> navigate &nbsp; <span class="kbd">↵</span> move here &nbsp; <span class="kbd">esc</span> cancel' });
+  updateMovePicker();
+}
+function updateMovePicker() {
+  const terms = $('#modal-input').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  modal.items = modal.dirs.filter(d => terms.every(t => (d || S.rootName).toLowerCase().includes(t))).slice(0, 80); modal.sel = 0;
+  drawMovePicker();
+}
+function drawMovePicker() {
+  const list = $('#modal-list');
+  list.innerHTML = modal.items.length ? modal.items.map((d, i) => `<div class="m-item${i === modal.sel ? ' sel' : ''}" data-i="${i}"><div>${esc(d ? basename(d) : S.rootName)}</div><div class="m-path">${esc(d ? dirname(d) || S.rootName : 'Top-level folder')}</div></div>`).join('') : '<div class="m-item">No matching folder</div>';
+  list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+}
+async function movePickerSubmit() {
+  const dir = modal.items[modal.sel], paths = modal.paths; closeModal();
+  if (dir == null) return;
+  await moveInto(paths, dir); $('#tree').focus();
+}
+async function deleteMany(paths) {
+  paths = topLevel(paths);
+  if (paths.length === 1) return deletePath(paths[0]);
+  const ok = await askConfirm(`Move ${plural(paths.length)} to the Recycle Bin?<br><span style="color:var(--faint)">You can restore them from the Recycle Bin. Ctrl+Z can't undo this.</span>`, 'Delete');
+  if (!ok) return;
+  let failed = 0;
+  for (const path of paths) {
+    if (S.cur && (S.cur.path === path || S.cur.path.startsWith(path + '/'))) { clearTimeout(saveTimer); S.cur = null; }
+    try { await api('POST', '/api/trash', { path }); } catch { failed++; continue; }
+    if (S.active && (S.active === path || S.active.startsWith(path + '/'))) { S.active = null; showEmpty(); }
+    for (const p of [...S.pinned]) if (p === path || p.startsWith(path + '/')) S.pinned.delete(p);
+  }
+  savePinned(); S.sel.clear();
+  await refresh(true); renderTree();
+  toast(failed ? `${failed} item${failed === 1 ? '' : 's'} couldn't be deleted` : `Moved ${plural(paths.length)} to the Recycle Bin`, 3000);
+}
+function selectionMenu() {
+  const paths = topLevel(S.sel);
+  return [
+    { label: `Move ${plural(paths.length)} to…  (Ctrl+Shift+M)`, action: () => openMovePicker(paths) },
+    { label: 'Clear selection  (Esc)', action: clearSel },
+    '-',
+    { label: `Delete ${plural(paths.length)}`, danger: true, action: () => deleteMany(paths) },
+  ];
+}
+function undoMenuItems() {
+  const u = S.undo.at(-1), r = S.redo.at(-1);
+  return [...(u ? [{ label: `Undo ${u.label}  (Ctrl+Z)`, action: () => undoRedo(false) }] : []), ...(r ? [{ label: `Redo ${r.label}  (Ctrl+Y)`, action: () => undoRedo(true) }] : [])];
 }
 async function deletePath(path) {
   const e = S.entries.get(path); const isDir = !e || e.dir;
@@ -1308,17 +1420,18 @@ function copyPath(path) { navigator.clipboard.writeText(absPath(path)).then(() =
 
 /* ---------- modal: quick switcher, text prompt, confirm ---------- */
 let modal = null;
-function openModalBase({ title = '', placeholder = '', value = '', hint = '', input = true, buttons = null }) {
+function openModalBase({ title = '', placeholder = '', value = '', hint = '', input = true, buttons = null, suffix = '' }) {
   $('#modal-title').hidden = !title; $('#modal-title').innerHTML = title;
-  const inp = $('#modal-input'); inp.hidden = !input; inp.value = value; inp.placeholder = placeholder;
+  $('#modal-suffix').textContent = suffix; $('#modal-inrow').hidden = !input;
+  const inp = $('#modal-input'); inp.value = value; inp.placeholder = placeholder;
   $('#modal-list').innerHTML = ''; $('#modal-hint').innerHTML = hint; $('#modal-hint').hidden = !hint;
   $('#modal-buttons').hidden = !buttons; $('#modal-buttons').innerHTML = buttons || '';
   $('#modal-bg').hidden = false;
   if (input) { inp.focus(); inp.select(); } else $('#modal-buttons .primary')?.focus();
 }
 function closeModal(result) { const m = modal; modal = null; $('#modal-bg').hidden = true; if (m && m.resolve) m.resolve(result); }
-function askText(title, value = '') {
-  return new Promise(resolve => { modal = { mode: 'text', resolve }; openModalBase({ title: esc(title), value, hint: '<span class="kbd">↵</span> confirm &nbsp; <span class="kbd">esc</span> cancel' }); });
+function askText(title, value = '', suffix = '') {
+  return new Promise(resolve => { modal = { mode: 'text', resolve }; openModalBase({ title: esc(title), value, suffix, hint: '<span class="kbd">↵</span> confirm &nbsp; <span class="kbd">esc</span> cancel' }); });
 }
 function askConfirm(html, okLabel = 'OK') {
   return new Promise(resolve => {
@@ -1385,7 +1498,8 @@ function fileMenu(path) {
     { label: 'Show in File Explorer', action: () => reveal(path) },
     '-',
     { label: 'New note in this folder', action: () => newNote(dirname(path)) },
-    { label: 'Rename…', action: () => renamePath(path) },
+    { label: 'Rename…  (F2)', action: () => renamePath(path) },
+    { label: 'Move to…  (Ctrl+Shift+M)', action: () => openMovePicker([path]) },
     { label: 'Copy path', action: () => copyPath(path) },
     '-',
     { label: 'Delete', danger: true, action: () => deletePath(path) },
@@ -1397,7 +1511,8 @@ function folderMenu(path) {
     { label: 'New folder', action: () => newFolder(path) },
     '-',
     { label: 'Show in File Explorer', action: () => reveal(path) },
-    { label: 'Rename…', action: () => renamePath(path) },
+    { label: 'Rename…  (F2)', action: () => renamePath(path) },
+    { label: 'Move to…  (Ctrl+Shift+M)', action: () => openMovePicker([path]) },
     { label: 'Copy path', action: () => copyPath(path) },
     '-',
     { label: 'Delete', danger: true, action: () => deletePath(path) },
@@ -1424,7 +1539,7 @@ function toggleTask(idx) {
 }
 
 /* ---------- drag and drop in the tree ---------- */
-let dragPath = null, dropDir = null, hoverTimer = null;
+let dragPath = null, dragPaths = [], dropDir = null, hoverTimer = null;
 function clearDrop() { document.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')); $('#tree').classList.remove('drop-root'); clearTimeout(hoverTimer); dropDir = null; }
 function dropTargetFor(el) {
   const row = el.closest('.tree-item');
@@ -1433,7 +1548,8 @@ function dropTargetFor(el) {
   const d = dirname(row.dataset.path);
   return { dir: d, row: d ? document.querySelector(`.tree-item.folder[data-dir="${CSS.escape(d)}"]`) : null };
 }
-function canDrop(dir) { return dragPath != null && dir !== dirname(dragPath) && dir !== dragPath && !dir.startsWith(dragPath + '/'); }
+// a drop is allowed when no dragged folder would go inside itself and at least one item would actually move
+function canDrop(dir) { return dragPath != null && dragPaths.every(p => dir !== p && !dir.startsWith(p + '/')) && dragPaths.some(p => dirname(p) !== dir); }
 
 /* ---------- wiring ---------- */
 function init() {
@@ -1488,7 +1604,21 @@ function init() {
   // tree: click = open/preview, double-click = open in its own app
   const tree = $('#tree');
   tree.addEventListener('click', e => {
-    const row = e.target.closest('.tree-item'); if (!row) return;
+    const row = e.target.closest('.tree-item'); if (!row) { if (!e.ctrlKey && !e.shiftKey) clearSel(); return; }
+    tree.focus({ preventScroll: true });
+    const k = rowKey(row);
+    if (e.ctrlKey || e.metaKey) {   // Ctrl+click: add to or remove from the selection
+      if (!S.sel.size && S.active && S.active !== k && S.entries.has(S.active)) S.sel.add(S.active);   // start from the open file
+      if (S.sel.has(k)) S.sel.delete(k); else S.sel.add(k);
+      S.selAnchor = k; renderTree(); return;
+    }
+    if (e.shiftKey) {   // Shift+click: select everything between the last clicked item and this one
+      const keys = visibleKeys(), anchor = S.selAnchor ?? S.active ?? k;
+      let a = keys.indexOf(anchor), b = keys.indexOf(k); if (a < 0) a = b; if (a > b) [a, b] = [b, a];
+      S.sel = new Set(keys.slice(a, b + 1)); renderTree(); return;
+    }
+    S.selAnchor = k;
+    if (S.sel.size) { S.sel.clear(); renderTree(); }
     if (row.dataset.dir != null) {
       const p = row.dataset.dir; S.selectedDir = p;
       if (S.expanded.has(p)) S.expanded.delete(p); else S.expanded.add(p);
@@ -1503,15 +1633,21 @@ function init() {
   tree.addEventListener('contextmenu', e => {
     e.preventDefault(); e.stopPropagation();
     const row = e.target.closest('.tree-item');
-    if (row && row.dataset.dir != null) showMenu(e.clientX, e.clientY, folderMenu(row.dataset.dir));
+    if (row && S.sel.size > 1 && S.sel.has(rowKey(row))) showMenu(e.clientX, e.clientY, selectionMenu());
+    else if (row && row.dataset.dir != null) showMenu(e.clientX, e.clientY, folderMenu(row.dataset.dir));
     else if (row) showMenu(e.clientX, e.clientY, fileMenu(row.dataset.path));
-    else showMenu(e.clientX, e.clientY, [{ label: 'New note', action: () => newNote('') }, { label: 'New folder', action: () => newFolder('') }, '-', { label: 'Show in File Explorer', action: () => reveal('') }]);
+    else { const u = undoMenuItems(); showMenu(e.clientX, e.clientY, [{ label: 'New note', action: () => newNote('') }, { label: 'New folder', action: () => newFolder('') }, '-', { label: 'Show in File Explorer', action: () => reveal('') }, ...(u.length ? ['-', ...u] : [])]); }
   });
   $('#panel-files').addEventListener('contextmenu', e => { if (e.target.closest('#tree')) return; e.preventDefault(); showMenu(e.clientX, e.clientY, [{ label: 'New note', action: () => newNote('') }, { label: 'New folder', action: () => newFolder('') }]); });
   tree.addEventListener('dragstart', e => {
     const row = e.target.closest('.tree-item'); if (!row) return;
-    dragPath = row.dataset.path ?? row.dataset.dir;
-    e.dataTransfer.setData('text/plain', dragPath); e.dataTransfer.effectAllowed = 'move';
+    dragPath = rowKey(row); dragPaths = targetsFor(dragPath);   // dragging a selected item drags the whole selection
+    e.dataTransfer.setData('text/plain', dragPaths.join('\n')); e.dataTransfer.effectAllowed = 'move';
+    if (dragPaths.length > 1) {   // a small "N items" label as the drag image
+      const g = document.createElement('div'); g.textContent = plural(dragPaths.length);
+      g.style.cssText = 'position:fixed;top:-100px;left:0;padding:4px 10px;border-radius:6px;background:#8a5cf5;color:#fff;font:13px system-ui';
+      document.body.append(g); e.dataTransfer.setDragImage(g, -8, -8); setTimeout(() => g.remove());
+    }
   });
   $('#panel-files').addEventListener('dragover', e => {
     if (dragPath == null) return;
@@ -1526,14 +1662,11 @@ function init() {
   $('#panel-files').addEventListener('drop', async e => {
     if (dragPath == null) return;
     e.preventDefault();
-    const { dir } = dropTargetFor(e.target); const from = dragPath;
-    clearDrop(); dragPath = null;
-    if (!canDropFrom(from, dir)) return;
-    S.expanded.add(dir); saveExpanded();
-    if (await movePath(from, join(dir, basename(from)), 'move')) toast(`Moved to ${dir || S.rootName}`, 1800);
+    const { dir } = dropTargetFor(e.target); const ok = canDrop(dir), paths = dragPaths;
+    clearDrop(); dragPath = null; dragPaths = [];
+    if (ok) { await moveInto(paths, dir); tree.focus({ preventScroll: true }); }
   });
-  document.addEventListener('dragend', () => { clearDrop(); dragPath = null; });
-  const canDropFrom = (from, dir) => dir !== dirname(from) && dir !== from && !dir.startsWith(from + '/');
+  document.addEventListener('dragend', () => { clearDrop(); dragPath = null; dragPaths = []; });
 
   $('#search-results').addEventListener('click', e => { const r = e.target.closest('.search-result'); if (r) openNote(r.dataset.path); });
 
@@ -1568,19 +1701,19 @@ function init() {
     if (a.classList.contains('internal-link')) followLink(a); else window.open(a.href, '_blank', 'noopener');
   });
 
-  $('#modal-input').addEventListener('input', () => { if (modal && modal.mode === 'switch') updateSwitcher(); });
+  $('#modal-input').addEventListener('input', () => { if (modal && modal.mode === 'switch') updateSwitcher(); else if (modal && modal.mode === 'move') updateMovePicker(); });
   $('#modal-input').addEventListener('keydown', e => {
     if (!modal) return;
     if (e.key === 'Escape') { e.preventDefault(); closeModal(null); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (modal.mode === 'text') closeModal($('#modal-input').value.trim()); else if (modal.mode === 'switch') switcherSubmit(e.shiftKey); }
-    else if (modal.mode === 'switch' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    else if (e.key === 'Enter') { e.preventDefault(); if (modal.mode === 'text') closeModal($('#modal-input').value.trim()); else if (modal.mode === 'switch') switcherSubmit(e.shiftKey); else if (modal.mode === 'move') movePickerSubmit(); }
+    else if ((modal.mode === 'switch' || modal.mode === 'move') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault(); const n = modal.items.length; if (!n) return;
-      modal.sel = (modal.sel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; drawSwitcher($('#modal-input').value.trim());
+      modal.sel = (modal.sel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; if (modal.mode === 'move') drawMovePicker(); else drawSwitcher($('#modal-input').value.trim());
     }
   });
   $('#modal-buttons').addEventListener('click', e => { const b = e.target.closest('[data-ans]'); if (b && modal) closeModal(b.dataset.ans === '1'); });
   $('#modal').addEventListener('keydown', e => { if (modal && modal.mode === 'confirm' && e.key === 'Escape') closeModal(false); });
-  $('#modal-list').addEventListener('click', e => { const it = e.target.closest('.m-item'); if (!it || !modal) return; if (it.dataset.i != null) modal.sel = +it.dataset.i; switcherSubmit(false); });
+  $('#modal-list').addEventListener('click', e => { const it = e.target.closest('.m-item'); if (!it || !modal) return; if (it.dataset.i != null) modal.sel = +it.dataset.i; else if (modal.mode === 'move') return; if (modal.mode === 'move') movePickerSubmit(); else switcherSubmit(false); });
   $('#modal-bg').addEventListener('mousedown', e => { if (e.target.id === 'modal-bg') closeModal(modal && modal.mode === 'confirm' ? false : null); });
   document.addEventListener('click', e => { if (!e.target.closest('#menu')) hideMenu(); });
   document.addEventListener('contextmenu', e => { if (!e.target.closest('#tree, #panel-files')) hideMenu(); });
@@ -1595,6 +1728,15 @@ function init() {
   document.addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
     if (e.key === 'Escape') hideMenu();
+    // file shortcuts work when you're not typing: Ctrl+Z in a note or a text box still undoes typing
+    const typing = modal || e.target.closest?.('input, textarea, [contenteditable="true"], .cm-editor');
+    const inTree = e.target === $('#tree');
+    if (!typing && mod && !e.altKey && (k === 'z' || k === 'y')) { e.preventDefault(); undoRedo(k === 'y' || e.shiftKey); return; }
+    if (!typing && mod && e.shiftKey && k === 'm') { e.preventDefault(); openMovePicker(keyTargets()); return; }
+    if (!typing && e.key === 'F2') { const t = keyTargets(); if (t.length === 1) { e.preventDefault(); renamePath(t[0]); } return; }
+    if (inTree && e.key === 'Escape' && S.sel.size) { clearSel(); return; }
+    if (inTree && e.key === 'Delete') { const t = keyTargets(); if (t.length) { e.preventDefault(); deleteMany(t); } return; }
+    if (inTree && mod && k === 'a') { e.preventDefault(); S.sel = new Set(visibleKeys()); renderTree(); return; }
     if (mod && k === 'o') { e.preventDefault(); openSwitcher(); }
     else if (mod && e.shiftKey && k === 'f') { e.preventDefault(); showSidePanel('search'); }
     else if (mod && k === 'e') { e.preventDefault(); setMode(S.mode === 'read' ? 'live' : 'read'); }

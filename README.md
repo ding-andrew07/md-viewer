@@ -48,6 +48,10 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - **Double-click any non-note file** to open it in its default Windows app, just like in File Explorer.
 - **Right-click** a file or folder for these options: open in default app, show in File Explorer, rename, new note or folder, copy path, and delete. Delete sends things to the Recycle Bin.
 - **Drag and drop** files and folders to move them.
+- **Select several items**: Ctrl+click adds or removes one, Shift+click selects a range, and Ctrl+A selects everything shown. Esc clears the selection. Dragging any selected item moves them all. Right-click the selection to move or delete it in one go.
+- **Move to…** (Ctrl+Shift+M, or right-click) opens a list of folders. Type to filter it, then press Enter. It moves the selection, or the open file if nothing is selected.
+- **Undo**: Ctrl+Z undoes the last move or rename, and Ctrl+Y (or Ctrl+Shift+Z) redoes it. While you're typing in a note, Ctrl+Z still undoes your typing. Click the sidebar first to undo a file change. Deleting can't be undone this way; restore the item from the Recycle Bin instead.
+- **Rename** (F2, or right-click) changes only the name. The file's extension, such as `.pdf`, stays as it is.
 - To make a **new note or folder**, right-click a folder or an empty part of the sidebar, or press Ctrl+N.
 - **Pin a note**: right-click it and choose *Pin to top of folder*. Pinned notes are highlighted, show a pin icon and sit at the top of their folder, above its sub-folders. Right-click again to unpin. Pins follow a note when you rename or move it in the app.
 - **Colours**: by default a note is shown like a Word document, black text on white, with the sidebars in dark grey. To switch to the all-dark look, use *Colours: Dark* in the gear menu.
@@ -65,6 +69,10 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 | Ctrl+N | New note |
 | Ctrl+S | Save now (it also autosaves) |
 | Ctrl+\ | Show or hide the sidebar |
+| Ctrl+Z / Ctrl+Y | Undo / redo a move or rename (when you're not typing in a note) |
+| Ctrl+Shift+M | Move the selected items to a folder |
+| F2 | Rename the open or selected item |
+| Delete | Delete the selected items (with the sidebar focused) |
 | Alt+← / Alt+→ | Back / forward |
 
 ## Notes support
