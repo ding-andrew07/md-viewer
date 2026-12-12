@@ -105,13 +105,33 @@ body.paper #editor,body.paper #view{
   color:var(--text)
 }
 body.paper .cm-content{--guide:rgba(0,0,0,.13)}
+/* the white page would cover the selection (CodeMirror draws it underneath the text): draw it on top, blended so text stays crisp */
+body.paper .cm-scroller > .cm-selectionLayer{z-index:1 !important;mix-blend-mode:multiply;pointer-events:none}
 body.paper #view{background:var(--canvas)}
 body.paper .cm-highlight,body.paper #view .md mark{background:rgba(255,212,0,.55)}
 body.paper .md .math-raw{color:#2457a6}
 body.paper #editor ::-webkit-scrollbar-thumb,body.paper #view::-webkit-scrollbar-thumb{background:#c4c4c4}
 
 /* ---------- Live Preview editor ---------- */
-.cm-editor .inline-title{margin:6px 0 18px}
+.cm-editor .inline-title{margin:0;padding:6px 0 18px}
+/* CodeMirror measures block widgets without their margins: a margin (or a child's margin poking out) shifts every line
+   below it, so clicks land on the wrong line. flow-root keeps children's margins inside. */
+.cm-editor .cm-props-widget,.cm-editor .cm-table-widget,.cm-editor .cm-math-block,.cm-editor .cm-grid-widget,.cm-editor .inline-title{display:flow-root}
+
+/* collapsing sections under a heading */
+.cm-line.cm-fold-line{position:relative}
+.cm-line.cm-heading{--fold-top:.7em;--fold-bottom:.15em}
+.cm-fold-toggle,.fold-toggle{position:absolute;left:-26px;width:22px;display:flex;align-items:center;justify-content:center;color:var(--faint);cursor:pointer;opacity:0;transition:opacity .12s,transform .12s;user-select:none}
+.cm-fold-toggle{top:var(--fold-top,0);bottom:var(--fold-bottom,0)}
+.cm-fold-toggle svg,.fold-toggle svg{transition:transform .12s}
+.cm-fold-toggle:hover,.fold-toggle:hover{color:var(--text)}
+.cm-fold-line:hover .cm-fold-toggle,.cm-folded .cm-fold-toggle,.fold-head:hover .fold-toggle,.fold-head.folded .fold-toggle{opacity:1}
+.cm-fold-toggle.is-folded svg,.fold-head.folded .fold-toggle svg{transform:rotate(-90deg)}
+.cm-fold-more,.fold-more{display:inline-block;margin-left:8px;padding:0 7px;border-radius:6px;background:var(--bg3);color:var(--muted);font-size:.6em;font-weight:500;line-height:1.6;vertical-align:middle;cursor:pointer}
+.cm-fold-more:hover,.fold-more:hover{color:var(--text)}
+.md .fold-head{position:relative}
+.md .fold-toggle{top:0;bottom:0}
+.md .fold-hidden{display:none !important}
 .cm-line.cm-heading{color:var(--heading);font-weight:650;line-height:1.3;padding-top:.7em !important;padding-bottom:.15em !important}
 .cm-line.cm-h1{font-size:1.75em}.cm-line.cm-h2{font-size:1.45em}.cm-line.cm-h3{font-size:1.25em}.cm-line.cm-h4{font-size:1.1em}
 .cm-inline-code{font-family:var(--mono);font-size:.86em;background:var(--bg3);padding:.12em .3em;border-radius:4px;color:var(--code-fg)}
@@ -931,7 +951,7 @@ function applyMode(sub, keepScroll = true) {
   $('#view').hidden = !read; $('#editor').hidden = read;
   updateToolbar();
   if (read) renderView(sub, keepScroll);
-  else { ED.view.requestMeasure(); if (sub) scrollEditorToHeading(sub); }
+  else { ED.setFolds(getFolds()); ED.view.requestMeasure(); if (sub) scrollEditorToHeading(sub); }
 }
 /* the editor's hooks: how it renders embeds/math/tables and follows links */
 function makeEditor() {
@@ -993,6 +1013,8 @@ function makeEditor() {
       const p = el.firstElementChild; if (el.children.length === 1 && p.tagName === 'P') p.replaceWith(...p.childNodes);
     },
     menu: (x, y, items) => showMenu(x, y, items),
+    getFolds: () => getFolds(),
+    setFolds: keys => setFolds(keys),
     tableWidths: k => { if (!S.cur) return null; try { return (JSON.parse(localStorage.getItem(key('tblw')) || '{}')[S.cur.path] || {})[k] || null; } catch { return null; } },
     setTableWidths: (k, w) => {
       if (!S.cur) return; let all = {}; try { all = JSON.parse(localStorage.getItem(key('tblw')) || '{}'); } catch {}
@@ -1044,8 +1066,51 @@ function renderView(sub, keepScroll = true) {
   const v = $('#view'); const top = v.scrollTop;
   v.innerHTML = `<div class="page"><div class="inline-title">${esc(S.files.get(S.cur.path).name)}</div><div class="md"></div></div>`;
   renderMarkdownInto(v.querySelector('.md'), S.cur.text, S.cur.path, 0);
+  addReadingFolds(v.querySelector('.md'));
   v.scrollTop = keepScroll ? top : 0;
   if (sub) scrollToHeading(sub);
+}
+/* ---------- collapsed headings, remembered per note (the editor and Reading view share them) ---------- */
+function getFolds() { if (!S.cur) return []; try { return JSON.parse(localStorage.getItem(key('folds')) || '{}')[S.cur.path] || []; } catch { return []; } }
+function setFolds(keys) {
+  if (!S.cur) return; let all = {}; try { all = JSON.parse(localStorage.getItem(key('folds')) || '{}'); } catch {}
+  if (keys.length) all[S.cur.path] = keys; else delete all[S.cur.path];
+  localStorage.setItem(key('folds'), JSON.stringify(all));
+}
+const FOLD_SVG = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function addReadingFolds(md) {
+  const kids = [...md.children], seen = {};
+  const heads = kids.map(e => ({ e, m: /^H([1-6])$/.exec(e.tagName) })).filter(x => x.m).map(x => {
+    const level = +x.m[1], k = level + '|' + MdEditor.foldKeyText(x.e.textContent); seen[k] = (seen[k] || 0) + 1;
+    return { e: x.e, level, key: seen[k] > 1 ? k + '|' + seen[k] : k };
+  });
+  const folded = new Set(getFolds());
+  const apply = () => {
+    let hideBelow = 0; // while > 0, hide everything up to the next heading of this level or higher
+    for (const e of kids) {
+      const h = heads.find(x => x.e === e);
+      if (h && hideBelow && h.level <= hideBelow) hideBelow = 0;
+      e.classList.toggle('fold-hidden', !!hideBelow);
+      if (h && !hideBelow) {
+        const on = folded.has(h.key) && h.hasBody; e.classList.toggle('folded', on);
+        e.querySelector('.fold-more')?.remove();
+        if (on) { hideBelow = h.level; const m = document.createElement('span'); m.className = 'fold-more'; m.textContent = '…'; m.title = 'Expand section'; m.onclick = () => toggle(h); e.appendChild(m); }
+      }
+    }
+  };
+  const toggle = h => { folded.has(h.key) ? folded.delete(h.key) : folded.add(h.key); setFolds([...folded]); apply(); };
+  for (const h of heads) {
+    // does anything sit under it before the next heading of the same or a higher level?
+    const i = kids.indexOf(h.e); const next = kids[i + 1];
+    const nh = next && heads.find(x => x.e === next);
+    h.hasBody = !!next && !(nh && nh.level <= h.level);
+    if (!h.hasBody) continue;
+    h.e.classList.add('fold-head');
+    const t = document.createElement('span'); t.className = 'fold-toggle'; t.innerHTML = FOLD_SVG; t.title = 'Collapse or expand section';
+    t.onclick = e => { e.preventDefault(); e.stopPropagation(); toggle(h); };
+    h.e.prepend(t);
+  }
+  apply();
 }
 function setMode(m) { if (m === S.mode || !S.cur) return; S.mode = m; localStorage.setItem('mdv.viewMode', m); applyMode(); if (m === 'live') ED.focus(); }
 function scrollToHeading(sub) {
@@ -1371,6 +1436,9 @@ function init() {
       { label: 'Source mode (show raw Markdown while editing)', checked: S.source, action: () => { S.source = !S.source; localStorage.setItem('mdv.source', S.source ? '1' : '0'); ED.setLive(!S.source); } },
       '-',
       ...Object.entries(SORTS).map(([k, [label]]) => ({ label: 'Sort: ' + label, checked: S.sort === k, action: () => { S.sort = k; localStorage.setItem('mdv.sort', k); renderTree(); } })),
+      '-',
+      { label: 'Collapse all headings in this note', action: () => { if (!S.cur) return; if (S.mode === 'read') { setFolds([]); ED.foldAll(true); renderView(); } else ED.foldAll(true); } },
+      { label: 'Expand all headings in this note', action: () => { if (!S.cur) return; ED.foldAll(false); setFolds([]); if (S.mode === 'read') renderView(); } },
       '-',
       { label: 'Collapse all folders', action: () => { S.expanded.clear(); saveExpanded(); renderTree(); } },
       { label: 'Rescan folder', action: async () => { await refresh(false); toast('Folder rescanned', 1500); } },

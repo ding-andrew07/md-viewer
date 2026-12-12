@@ -4,7 +4,7 @@
 import { EditorState, EditorSelection, StateField, StateEffect, Compartment, Prec } from '@codemirror/state';
 import { EditorView, Decoration, WidgetType, keymap, drawSelection, dropCursor } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language';
+import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentUnit, codeFolding, foldService, foldEffect, unfoldEffect, foldedRanges, foldKeymap } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { search, searchKeymap } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
@@ -407,17 +407,19 @@ function buildDecorations(state) {
           return;
         }
         let depth = -1; for (let p = node.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth++;
-        const act = isActive(line.from);
         decos.push(Decoration.line({ class: 'cm-list-line', attributes: { style: `--d:${Math.max(0, depth)}` } }).range(line.from));
         hide(line.from, lm.from); // raw tabs/spaces; the level sets the indent instead
         const markEnd = doc.sliceString(lm.to, lm.to + 1) === ' ' ? lm.to + 1 : lm.to;
+        // The bullet (or checkbox) shows even on the line being edited, as soon as "- " is typed. The raw marker only
+        // comes back when the cursor is inside it (between "-" and the space) or a selection covers part of it.
+        const rawMarker = to => cursorIn(lm.from + 1, to - 1);
         const task = node.getChild('Task'); const tm = task && task.getChild('TaskMarker');
         if (tm) {
           const checked = /x/i.test(doc.sliceString(tm.from, tm.to));
           const end = doc.sliceString(tm.to, tm.to + 1) === ' ' ? tm.to + 1 : tm.to;
-          if (act) mark(lm.from, end, 'cm-list-mark'); else replaceWith(lm.from, end, new CheckboxWidget(checked));
+          if (end === tm.to || rawMarker(end)) mark(lm.from, end, 'cm-list-mark'); else replaceWith(lm.from, end, new CheckboxWidget(checked));
           if (checked) mark(end, line.to, 'cm-task-done');
-        } else if (node.parent.name === 'BulletList' && !act) replaceWith(lm.from, markEnd, new TextWidget('•', 'cm-bullet'));
+        } else if (node.parent.name === 'BulletList' && markEnd > lm.to && !rawMarker(markEnd)) replaceWith(lm.from, markEnd, new TextWidget('•', 'cm-bullet'));
         else mark(lm.from, markEnd, 'cm-list-mark');
         return;
       }
@@ -489,6 +491,100 @@ const livePreviewField = StateField.define({
   provide: f => EditorView.decorations.from(f),
 });
 function safeBuild(state) { try { return buildDecorations(state); } catch (e) { console.error('live preview', e); return Decoration.none; } }
+
+/* ---------------- collapsing sections under a heading (like Word) ----------------
+   Each heading gets an arrow in the left margin (shown on hover, always shown when collapsed). Collapsing a heading hides
+   everything after it up to the next heading of the same or a higher level, so collapsing an H1 hides its H2s too.
+   Which headings are collapsed is remembered per note (hooks getFolds / setFolds). */
+const headingCache = new WeakMap();
+function headingList(state) {
+  let list = headingCache.get(state); if (list) return list;
+  const doc = state.doc, tree = ensureSyntaxTree(state, doc.length, 200) || syntaxTree(state);
+  list = [];
+  tree.iterate({ enter: n => {
+    const m = /^(ATX|Setext)Heading([1-6])$/.exec(n.name);
+    if (m) {
+      const first = doc.lineAt(n.from), last = doc.lineAt(n.to); // a Setext heading's underline is part of it
+      list.push({ from: first.from, end: last.to, level: +m[2], text: first.text.replace(/^\s*#{1,6}\s*/, '').replace(/\s+#+\s*$/, '').trim() });
+      return false;
+    }
+    if (n.name === 'FencedCode' || n.name === 'CodeBlock' || n.name === 'HTMLBlock' || n.name === 'CommentBlock') return false;
+  } });
+  headingCache.set(state, list);
+  return list;
+}
+// the part of the note a heading collapses: from the end of the heading line to the last non-blank line of its section
+function sectionRange(state, h) {
+  const list = headingList(state), i = list.indexOf(h);
+  let next = null; for (let j = i + 1; j < list.length; j++) if (list[j].level <= h.level) { next = list[j]; break; }
+  const stop = next ? Math.max(h.end, next.from - 1) : state.doc.length;
+  const to = h.end + state.sliceDoc(h.end, stop).trimEnd().length;
+  return to > h.end ? { from: h.end, to } : null;
+}
+const headingAt = (state, pos) => { const from = state.doc.lineAt(pos).from; return headingList(state).find(h => h.from === from); };
+function foldedAt(state, from) { let found = null; foldedRanges(state).between(from, from, (a, b) => { if (a === from) found = { from: a, to: b }; }); return found; }
+function toggleSection(view, pos) {
+  const { state } = view; const h = headingAt(state, pos); if (!h) return false;
+  const open = foldedAt(state, h.end);
+  if (open) { view.dispatch({ effects: unfoldEffect.of(open) }); return true; }
+  const r = sectionRange(state, h); if (!r) return false;
+  const sel = state.selection.main; // don't leave the cursor inside the hidden part
+  view.dispatch({ effects: foldEffect.of(r), selection: sel.head > r.from && sel.head <= r.to ? { anchor: h.end } : undefined });
+  return true;
+}
+class FoldToggle extends WidgetType {
+  constructor(folded) { super(); this.folded = folded; }
+  eq(o) { return o.folded === this.folded; }
+  toDOM(view) {
+    const s = el('span', 'cm-fold-toggle' + (this.folded ? ' is-folded' : ''), '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+    s.title = this.folded ? 'Expand section' : 'Collapse section';
+    s.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); toggleSection(view, view.posAtDOM(s)); });
+    return s;
+  }
+  ignoreEvent() { return true; }
+}
+function buildToggles(state) {
+  const decos = [];
+  for (const h of headingList(state)) {
+    const r = sectionRange(state, h); const folded = !!foldedAt(state, h.end);
+    if (!r && !folded) continue; // nothing under it to collapse
+    decos.push(Decoration.line({ class: 'cm-fold-line' + (folded ? ' cm-folded' : '') }).range(h.from));
+    decos.push(Decoration.widget({ widget: new FoldToggle(folded), side: -1 }).range(h.from));
+  }
+  return Decoration.set(decos, true);
+}
+const isFoldChange = tr => tr.effects.some(e => e.is(foldEffect) || e.is(unfoldEffect));
+const foldToggleField = StateField.define({
+  create: buildToggles,
+  update(v, tr) { return tr.docChanged || isFoldChange(tr) || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? buildToggles(tr.state) : v; },
+  provide: f => EditorView.decorations.from(f),
+});
+// headings are saved by level and text (and which occurrence, for repeated headings). The text drops Markdown
+// punctuation so a heading gets the same key here as in Reading view, where it's rendered.
+export const foldKeyText = s => s.replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_~=`#\\]/g, '').replace(/\s+/g, ' ').trim();
+function headingKeys(state) {
+  const seen = {}; return headingList(state).map(h => { const k = h.level + '|' + foldKeyText(h.text); seen[k] = (seen[k] || 0) + 1; return { h, key: seen[k] > 1 ? k + '|' + seen[k] : k }; });
+}
+const foldedKeys = state => headingKeys(state).filter(({ h }) => foldedAt(state, h.end)).map(x => x.key);
+function restoreFolds(view, keys) {
+  if (!keys || !keys.length) return;
+  const want = new Set(keys), effects = [];
+  for (const { h, key } of headingKeys(view.state)) if (want.has(key)) { const r = sectionRange(view.state, h); if (r) effects.push(foldEffect.of(r)); }
+  if (effects.length) view.dispatch({ effects });
+}
+const folding = [
+  codeFolding({ placeholderDOM: (view, onclick) => { const s = el('span', 'cm-fold-more', '…'); s.title = 'Expand section'; s.onclick = onclick; return s; } }),
+  Prec.high(foldService.of((state, from) => { const h = headingList(state).find(x => x.from === from); return h ? sectionRange(state, h) : null; })),
+  foldToggleField,
+  // moving the cursor into a collapsed section (Find, the outline, a link to a heading) opens it
+  EditorState.transactionExtender.of(tr => {
+    if (!tr.selection) return null;
+    const effects = [];
+    foldedRanges(tr.state).between(0, tr.state.doc.length, (a, b) => { if (tr.selection.ranges.some(r => r.head > a && r.head < b)) effects.push(unfoldEffect.of({ from: a, to: b })); });
+    return effects.length ? { effects } : null;
+  }),
+  EditorView.updateListener.of(u => { if (H.setFolds && u.transactions.some(isFoldChange)) H.setFolds(foldedKeys(u.state)); }),
+];
 
 /* ---------------- clicks on rendered links ---------------- */
 const linkClicks = EditorView.domEventHandlers({
@@ -623,7 +719,8 @@ export function createEditor(parent, hooks) {
       { key: 'Mod-b', run: v => { toggleWrap(v, '**'); return true; } },
       { key: 'Mod-i', run: v => { toggleWrap(v, '*'); return true; } },
     ])),
-    keymap.of([...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
+    keymap.of([...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab, ...defaultKeymap]),
+    folding,
     focusField, EditorView.focusChangeEffect.of((_s, focusing) => focusEffect.of(focusing)),
     preview.of(live ? livePreviewField : []),
     linkClicks, imageInput, theme,
@@ -634,7 +731,29 @@ export function createEditor(parent, hooks) {
   return {
     view,
     /** load a new note (fresh undo history, cursor at top) */
-    setDoc(text) { view.contentDOM.blur(); view.setState(EditorState.create({ doc: text, extensions: extensions() })); view.scrollDOM.scrollTop = 0; },
+    setDoc(text) {
+      view.contentDOM.blur(); view.setState(EditorState.create({ doc: text, extensions: extensions() })); view.scrollDOM.scrollTop = 0;
+      restoreFolds(view, H.getFolds && H.getFolds());
+    },
+    /** collapse exactly these headings (keys from getFolds), expanding the rest */
+    setFolds(keys) {
+      const want = new Set(keys || []), effects = [];
+      for (const { h, key } of headingKeys(view.state)) {
+        const cur = foldedAt(view.state, h.end), r = sectionRange(view.state, h);
+        if (cur && !want.has(key)) effects.push(unfoldEffect.of(cur));
+        else if (!cur && r && want.has(key)) effects.push(foldEffect.of(r));
+      }
+      if (effects.length) view.dispatch({ effects });
+    },
+    /** collapse or expand every section (true / false) */
+    foldAll(on) {
+      const { state } = view;
+      const effects = on ? headingList(state).map(h => sectionRange(state, h)).filter(Boolean).filter(r => !foldedAt(state, r.from)).map(r => foldEffect.of(r))
+        : (() => { const e = []; foldedRanges(state).between(0, state.doc.length, (a, b) => { e.push(unfoldEffect.of({ from: a, to: b })); }); return e; })();
+      const sel = state.selection.main.head;
+      const inside = on && headingList(state).some(h => { const r = sectionRange(state, h); return r && sel > r.from && sel <= r.to; });
+      if (effects.length) view.dispatch({ effects, selection: inside ? { anchor: 0 } : undefined });
+    },
     /** replace the text but keep undo history and scroll position */
     setText(text) { if (text !== view.state.doc.toString()) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
     setLive(on) { live = on; view.dispatch({ effects: preview.reconfigure(on ? livePreviewField : []) }); },

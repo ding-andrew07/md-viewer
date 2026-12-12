@@ -11,7 +11,9 @@ Run **`Notes Setup 1.0.0.exe`**, which `desktop/dist` builds. It installs Notes 
 - To uninstall, go to Settings, then Apps, then Notes. Your notes are never touched.
 - To update, run a newer installer; it replaces the old version.
 
-To build the installer after changing the app, run `npm install` once in `desktop`, then `npm run dist`. `npm start` runs the app without installing it. `desktop/main.js` does the helper's job inside the app, and `desktop/build-web.js` copies `index.html` and `lib/` in.
+To build the installer after changing the app, run `npm install` once in `desktop`, then `npm run dist`. `npm start` runs the app without installing it.
+
+**Notes (Dev)** runs the app straight from this folder, so you don't have to reinstall after each change. Run `npm run dev-shortcut` in `desktop` once. It adds a *Notes (Dev)* shortcut to the Start menu and the desktop, which you can pin to the taskbar. Each time the app starts, it rebuilds itself from `index.html`, `lib/` and `editor-src/`, so to see a change, close it and open it again. Ctrl+R also rebuilds and reloads the page without restarting. A change to `desktop/main.js` needs a restart. Notes and Notes (Dev) share their settings and can't run at the same time. `desktop/main.js` does the helper's job inside the app, and `desktop/build-web.js` copies `index.html` and `lib/` in.
 
 ## Start it without installing (browser version)
 Double-click **`Notes.cmd`**. It starts a small helper (`server.py`) in the background and opens the app in its own Edge window. It needs Python, which is already installed on this PC.
@@ -34,6 +36,10 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - **Ctrl+E**, or the eye/pencil button at the top right, switches to **Reading view**, which you can't edit by accident.
 - The gear has **Source mode** if you'd rather see plain Markdown everywhere while editing.
 - Ctrl+F finds and replaces text in the open note. Ctrl+Z undoes.
+- **Collapse a heading** like in Word: hover a heading and click the arrow to its left. Everything under it is hidden, up to the next heading of the same or a higher level, so collapsing an H1 also hides its H2s. Click the arrow or the **…** to expand it again.
+  - It works in Reading view too. Each note remembers which headings are collapsed.
+  - Ctrl+Shift+[ collapses the heading the cursor is on, and Ctrl+Shift+] expands it. Ctrl+Alt+[ and Ctrl+Alt+] collapse or expand them all, as do *Collapse/Expand all headings in this note* in the gear menu.
+  - Moving into a collapsed section, for example with Find or the outline, expands it.
 - **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note.
 
 ## The sidebar
