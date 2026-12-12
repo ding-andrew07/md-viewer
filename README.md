@@ -43,7 +43,8 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note.
 
 ## The sidebar
-- **Click a note** to open it. **Click any other file** to preview it, if it's an image, PDF, video, audio or text file.
+- **Click a note** to open it. **Click any other file** to preview it, if it's an image, PDF, Word document (.docx), video, audio or text file.
+  - Word documents are shown as pages, with their formatting, tables, images, headers and footers. The preview is read-only. To edit, double-click the file to open it in Word. Older .doc files can't be previewed.
 - **Double-click any non-note file** to open it in its default Windows app, just like in File Explorer.
 - **Right-click** a file or folder for these options: open in default app, show in File Explorer, rename, new note or folder, copy path, and delete. Delete sends things to the Recycle Bin.
 - **Drag and drop** files and folders to move them.

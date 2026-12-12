@@ -209,6 +209,10 @@ table.cm-grid{border-collapse:collapse;margin:0;font-size:15px;line-height:1.5}
 .fv-body img{max-width:100%;max-height:100%;margin:auto;object-fit:contain}
 .fv-body iframe{border:0;width:100%;height:100%;background:#fff}
 .fv-body video{max-width:100%;max-height:100%;margin:auto}
+.fv-body.docx-body{display:block;background:var(--bg3)}
+.fv-body.docx-body .docx-wrapper{background:transparent;padding:24px 16px}
+.fv-body.docx-body .docx-wrapper>section.docx{box-shadow:0 1px 6px rgba(0,0,0,.25);margin-bottom:24px}
+.fv-body .docx-msg{padding:40px;text-align:center;color:var(--muted)}
 .fv-body audio{margin:auto;width:min(520px,90%)}
 .fv-body pre{margin:0;padding:18px 24px;font-family:var(--mono);font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word;width:100%;color:var(--text)}
 .file-card{margin:auto;text-align:center;color:var(--muted);font-size:14px;line-height:1.7}
@@ -410,6 +414,8 @@ const KIND = {};
 'mp3 wav m4a ogg flac aac opus'.split(' ').forEach(e => KIND[e] = 'audio');
 'mp4 webm mov m4v'.split(' ').forEach(e => KIND[e] = 'video');
 KIND.pdf = 'pdf';
+'docx docm dotx dotm'.split(' ').forEach(e => KIND[e] = 'docx');
+const DOCX_PREVIEW_MAX = 50 * 1024 * 1024;
 ('txt csv tsv json jsonl py js mjs ts tsx jsx css scss html htm xml yml yaml toml ini cfg conf log r rmd sql sh bat ps1 c h cpp hpp cs java kt go rs rb php m tex bib ' +
  'gitignore env properties lua swift dart vue svelte').split(' ').forEach(e => KIND[e] = 'text');
 const IMG_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
@@ -938,10 +944,36 @@ function showFile(e) {
   else if (kind === 'video') body = `<video src="${url}" controls></video>`;
   else if (kind === 'audio') body = `<audio src="${url}" controls></audio>`;
   else if (kind === 'text' && e.size <= TEXT_PREVIEW_MAX) body = `<pre>Loading…</pre>`;
+  else if (kind === 'docx' && e.size <= DOCX_PREVIEW_MAX) body = `<div class="docx-msg">Loading…</div>`;
   else body = `<div class="file-card"><div class="big">${esc((e.ext || 'file').toUpperCase())}</div><div class="fname">${esc(e.fname)}</div>
     <div>${fmtSize(e.size)} · modified ${fmtDate(e.mtime)}</div><div style="margin-top:10px">This file type can't be previewed here.<br>Double-click it in the sidebar, or use <b>Open in default app</b>.</div></div>`;
-  $('#fileview').innerHTML = bar + `<div class="fv-body">${body}</div>`;
+  $('#fileview').innerHTML = bar + `<div class="fv-body${kind === 'docx' ? ' docx-body' : ''}">${body}</div>`;
+  if (kind === 'docx' && e.size <= DOCX_PREVIEW_MAX) renderDocx(e, url);
   if (kind === 'text' && e.size <= TEXT_PREVIEW_MAX) api('GET', url).then(r => r.text()).then(t => { const pre = $('#fileview pre'); if (pre && S.active === e.path) pre.textContent = t; }).catch(err => { const pre = $('#fileview pre'); if (pre) pre.textContent = 'Could not load: ' + err.message; });
+}
+/* Word documents: docx-preview (lib/) draws the pages as HTML; it is loaded the first time one is opened */
+const loadScript = src => new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => fail(new Error('Could not load ' + src)); document.head.appendChild(s); });
+let docxLib = null;
+async function renderDocx(e, url) {
+  const box = $('#fileview .fv-body');
+  try {
+    docxLib ||= loadScript('lib/jszip.min.js').then(() => loadScript('lib/docx-preview.min.js')).catch(err => { docxLib = null; throw err; });
+    await docxLib;
+    const data = await (await api('GET', url)).arrayBuffer();
+    if (S.active !== e.path || !box.isConnected) return;
+    const out = document.createElement('div');
+    // data: URLs for images and fonts, because the page's security policy doesn't allow blob: fonts
+    await docx.renderAsync(data, out, out, { className: 'docx', inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true,
+      renderHeaders: true, renderFooters: true, renderFootnotes: true, renderEndnotes: true, renderComments: false, useBase64URL: true });
+    if (S.active !== e.path || !box.isConnected) return;
+    box.replaceChildren(out);
+    // links in the document open in the browser, not inside the app
+    out.querySelectorAll('a[href]').forEach(a => { if (/^https?:/i.test(a.getAttribute('href'))) { a.target = '_blank'; a.rel = 'noopener'; } else if (!a.getAttribute('href').startsWith('#')) a.removeAttribute('href'); });
+  } catch (err) {
+    if (S.active !== e.path || !box.isConnected) return;
+    console.warn('Word preview failed:', err);
+    box.innerHTML = `<div class="docx-msg">This document couldn't be previewed. It may be damaged, password-protected or not really a Word file.<br>Use <b>Open in default app</b> to open it in Word.</div>`;
+  }
 }
 function applyMode(sub, keepScroll = true) {
   const read = S.mode === 'read';
