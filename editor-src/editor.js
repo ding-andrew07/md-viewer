@@ -55,7 +55,9 @@ class TextWidget extends WidgetType {
 class TitleWidget extends WidgetType {
   constructor(title) { super(); this.title = title; }
   eq(o) { return o.title === this.title; }
-  toDOM() { const d = el('div', 'inline-title cm-inline-title'); d.textContent = this.title; return d; }
+  // the host makes it editable (renaming the file); the editor leaves its events alone
+  // (CodeMirror makes the widget's own element non-editable, so the editable part is a child)
+  toDOM() { const d = el('div', 'inline-title cm-inline-title'), t = el('span', 'cm-title-text'); t.textContent = this.title; d.appendChild(t); if (H.titleDOM) H.titleDOM(t); return d; }
   ignoreEvent() { return true; }
 }
 

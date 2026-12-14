@@ -218,6 +218,11 @@ table.cm-grid{border-collapse:collapse;margin:0;font-size:15px;line-height:1.5}
 #fileview{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0}
 .fv-bar{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--border);font-size:13px;color:var(--muted);flex:none}
 .fv-bar .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.title-edit{outline:none;border-radius:4px;cursor:text}
+.cm-title-text{display:inline-block;min-width:1em;max-width:100%;padding:0 4px;margin-left:-4px}
+.title-edit:hover{box-shadow:0 0 0 1px var(--border)}
+.title-edit:focus{box-shadow:0 0 0 2px var(--accent-soft)}
+.fv-bar .fv-name{padding:1px 0;color:var(--text)}
 .fv-body{flex:1;min-height:0;overflow:auto;display:flex}
 .fv-body img{max-width:100%;max-height:100%;margin:auto;object-fit:contain}
 .fv-body iframe{border:0;width:100%;height:100%;background:#fff}
@@ -1084,7 +1089,8 @@ function showFile(e) {
   $('#outline').innerHTML = '<div class="empty-note">—</div>';
   $('#st-words').textContent = `${e.ext.toUpperCase() || 'File'} · ${fmtSize(e.size)} · modified ${fmtDate(e.mtime)}`; $('#st-save').textContent = '';
   const kind = KIND[e.ext]; const url = rawURL(e.path, e.mtime);
-  const bar = `<div class="fv-bar"><span class="grow">${esc(e.fname)}</span>
+  const stem = stripExt(e.fname);
+  const bar = `<div class="fv-bar"><span class="grow"><span class="fv-name">${esc(stem)}</span>${esc(e.fname.slice(stem.length))}</span>
     <button class="small-btn primary" data-act="open">Open in default app</button>
     <button class="small-btn" data-act="reveal">Show in File Explorer</button></div>`;
   let body = '';
@@ -1097,6 +1103,7 @@ function showFile(e) {
   else body = `<div class="file-card"><div class="big">${esc((e.ext || 'file').toUpperCase())}</div><div class="fname">${esc(e.fname)}</div>
     <div>${fmtSize(e.size)} · modified ${fmtDate(e.mtime)}</div><div style="margin-top:10px">This file type can't be previewed here.<br>Double-click it in the sidebar, or use <b>Open in default app</b>.</div></div>`;
   $('#fileview').innerHTML = bar + `<div class="fv-body${kind === 'docx' ? ' docx-body' : ''}">${body}</div>`;
+  makeTitleEditable($('#fileview .fv-name'), () => S.active);
   if (kind === 'docx' && e.size <= DOCX_PREVIEW_MAX) renderDocx(e, url);
   if (kind === 'text' && e.size <= TEXT_PREVIEW_MAX) api('GET', url).then(r => r.text()).then(t => { const pre = $('#fileview pre'); if (pre && S.active === e.path) pre.textContent = t; }).catch(err => { const pre = $('#fileview pre'); if (pre) pre.textContent = 'Could not load: ' + err.message; });
 }
@@ -1139,6 +1146,7 @@ function makeEditor() {
   const resolveWiki = target => { const { path, sub } = parseLink(target); const from = S.cur ? S.cur.path : ''; return { note: path ? resolveNote(path, from) : from, att: path ? resolveAttachment(path, from) : null, path, sub }; };
   return MdEditor.createEditor($('#editor'), {
     title: () => S.cur ? S.files.get(S.cur.path)?.name || '' : '',
+    titleDOM: el => makeTitleEditable(el, () => S.cur && S.cur.path, () => { ED.goTo(0); ED.focus(); }),
     onChange: text => { if (!S.cur || text === S.cur.text) return; S.cur.text = text; scheduleSave(); updateStats(); clearTimeout(makeEditor.ot); makeEditor.ot = setTimeout(renderOutline, 400); },
     isResolved: target => { const r = resolveWiki(target); return !!(r.note || r.att); },
     openWiki: target => {
@@ -1248,6 +1256,7 @@ function renderView(sub, keepScroll = true) {
   v.innerHTML = `<div class="page"><div class="inline-title">${esc(S.files.get(S.cur.path).name)}</div><div class="md"></div></div>`;
   renderMarkdownInto(v.querySelector('.md'), S.cur.text, S.cur.path, 0);
   addReadingFolds(v.querySelector('.md'));
+  makeTitleEditable(v.querySelector('.inline-title'), () => S.cur && S.cur.path);
   v.scrollTop = keepScroll ? top : 0;
   if (sub) scrollToHeading(sub);
 }
@@ -1467,15 +1476,51 @@ async function undoRedo(redo) {
   to.push(step);
   toast(`${redo ? 'Redid' : 'Undid'} ${step.label}`, 2200);
 }
-async function renamePath(path) {
+// a file's extension stays as it is: only the name before it (the stem) can be changed
+function nameParts(path) {
   const e = S.entries.get(path); const isDir = !e || e.dir;
-  // a file's extension stays as it is: only the name before it can be changed
-  const full = isDir ? basename(path) : e.fname, stem = isDir ? full : stripExt(full), ext = full.slice(stem.length);
-  let nn = sanitizeName(await askText(`Rename ${isDir ? 'folder' : 'file'}`, stem, ext) || '');
+  const full = isDir ? basename(path) : e.fname, stem = isDir ? full : stripExt(full);
+  return { e, isDir, stem, ext: full.slice(stem.length) };
+}
+async function renameTo(path, typed) {
+  const { e, stem, ext } = nameParts(path);
+  let nn = sanitizeName(typed || '');
   if (ext && nn.toLowerCase().endsWith(ext.toLowerCase())) nn = nn.slice(0, -ext.length).trim();   // typed the extension anyway
-  if (!nn || nn === stem) return;
-  if (await movePath(path, join(dirname(path), nn + ext), 'rename'))
-    toast('Renamed. Press Ctrl+Z to undo.' + (e && e.isMd ? ' Links in other notes that use the old name were not updated.' : ''), 4500);
+  if (!nn || nn === stem) return false;
+  if (!await movePath(path, join(dirname(path), nn + ext), 'rename')) return false;
+  toast('Renamed. Press Ctrl+Z to undo.' + (e && e.isMd ? ' Links in other notes that use the old name were not updated.' : ''), 4500);
+  return true;
+}
+async function renamePath(path) {
+  const { isDir, stem, ext } = nameParts(path);
+  const typed = await askText(`Rename ${isDir ? 'folder' : 'file'}`, stem, ext);
+  if (typed) await renameTo(path, typed);
+}
+// the title above a note, or the name above a file preview: click it and type to rename the file.
+// Enter or clicking away renames it, Esc cancels. onDone(renamed) runs after Enter/Esc (e.g. to move into the note).
+function makeTitleEditable(el, getPath, onDone) {
+  el.contentEditable = 'plaintext-only'; el.spellcheck = false; el.classList.add('title-edit');
+  el.title = 'Click to rename the file';
+  let orig = null, cancel = false, leaving = null;
+  el.addEventListener('focus', () => { orig = el.textContent; cancel = false; leaving = null; });
+  el.addEventListener('keydown', e => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Enter' || e.key === 'Escape' || (e.key === 'ArrowDown' && !mod)) {
+      e.preventDefault(); e.stopPropagation();
+      cancel = e.key === 'Escape'; leaving = e.key; el.blur(); return;
+    }
+    if (!mod || 'zyaxcv'.includes(e.key.toLowerCase())) e.stopPropagation();   // keep app shortcuts (F2, Ctrl+Z on files…) out of it
+  });
+  el.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')); });
+  el.addEventListener('blur', async () => {
+    const path = getPath(), typed = el.textContent.replace(/\s+/g, ' ').trim(), how = leaving;
+    if (orig == null || !path) return;
+    const was = orig; orig = null;
+    let ok = false;
+    if (!cancel && typed && typed !== was) ok = await renameTo(path, typed);
+    if (el.isConnected) el.textContent = ok ? nameParts(getPath()).stem : was;
+    if (how && onDone) onDone(ok, how);
+  });
 }
 
 /* ---------- multi-select in the sidebar ---------- */

@@ -66,6 +66,7 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - **Move to…** (Ctrl+Shift+M, or right-click) opens a list of folders. Type to filter it, then press Enter. It moves the selection, or the open file if nothing is selected.
 - **Undo**: Ctrl+Z undoes the last move, rename or group change, and Ctrl+Y (or Ctrl+Shift+Z) redoes it. While you're typing in a note, Ctrl+Z still undoes your typing. Click the sidebar first to undo a file change. Deleting can't be undone this way; restore the item from the Recycle Bin instead.
 - **Rename** (F2, or right-click) changes only the name. The file's extension, such as `.pdf`, stays as it is.
+  - You can also rename the open file where it's shown: click the note's title at the top of the page (or the file name above a preview), type, and press Enter. Esc cancels. Ctrl+Z in the sidebar undoes it.
 - To make a **new note or folder**, right-click a folder or an empty part of the sidebar, or press Ctrl+N.
 - **Hide** a file or folder from the sidebar: right-click it (or a selection) and choose *Hide from sidebar*. Everything inside a hidden folder is hidden too, including from the filter box. Nothing on disk changes, and the quick switcher and search still find hidden notes.
   - To bring something back, type `hidden` in the *Filter by name…* box. Hidden items are listed at the top. Right-click one and choose *Unhide*. Ctrl+Z doesn't unhide.
