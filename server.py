@@ -1,6 +1,6 @@
 """Local helper for the Markdown Notes viewer.
 
-Serves the app on http://127.0.0.1:8777 and gives it access to one folder on this PC:
+Serves the app on http://127.0.0.1:8777 and gives it access to the folders you choose on this PC:
 listing files, reading and saving notes, and opening files in their default Windows app.
 Only this machine can reach it, and every request must carry a random token that only
 the app's own page knows, so other websites cannot use it.
@@ -8,17 +8,18 @@ the app's own page knows, so other websites cannot use it.
 Run:  pythonw server.py            (opens the app window; no console)
       python server.py --no-browser --root "C:\\some\\folder"   (for testing)
 """
-import json, os, sys, secrets, stat, subprocess, threading, time, mimetypes, urllib.parse, urllib.request, webbrowser
+import hashlib, json, os, sys, secrets, stat, subprocess, threading, time, mimetypes, urllib.parse, urllib.request, webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'config.json')
 PORT = 8777   # (--port N to change, for testing)
-VERSION = 2   # bump when this file changes, so a newer launch replaces an older helper that is still running
+VERSION = 3   # bump when this file changes, so a newer launch replaces an older helper that is still running
 UPLOAD_EXTS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif'}
 MAX_UPLOAD = 50 * 1024 * 1024
 TOKEN = secrets.token_urlsafe(24)
 SKIP_DIRS = {'node_modules', '__pycache__', 'venv', 'site-packages', '$recycle.bin', 'system volume information'}
+MD_ONLY_EXTS = UPLOAD_EXTS | {'.md', '.ico', '.pdf'}   # what a "Markdown only" folder lists: notes, plus what notes can embed
 SKIP_FILES = {'desktop.ini', 'thumbs.db', '.ds_store'}
 HIDDEN = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
 MAX_MD = 5 * 1024 * 1024
@@ -44,15 +45,47 @@ pick_lock = threading.Lock()
 def root():
     return os.path.realpath(state['root'])
 
-def resolve(rel):
-    """Turn a '/'-separated path relative to the root into an absolute path, refusing anything outside it."""
+# Other folders, shown under the main one. Saved as {path, all} (all = every file type, otherwise Markdown only).
+# The page addresses their files as ":id/path"; a file name can't contain ":", so this never clashes with the main folder.
+def make_other(path, all_types=False):
+    path = os.path.normpath(path)
+    return {'id': ':' + hashlib.sha1(path.lower().encode('utf-8')).hexdigest()[:10], 'path': path,
+            'name': os.path.basename(path) or path, 'all': bool(all_types)}
+
+def same_path(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+def list_others():   # a folder isn't shown twice while it is the main one
+    return [o for o in state['others'] if not same_path(o['path'], state['root'])]
+
+def save_others():
+    if arg('--root'): return   # testing
+    cfg = load_config(); cfg['others'] = [{'path': o['path'], 'all': o['all']} for o in state['others']]; save_config(cfg)
+
+if arg('--root'): _saved = [{'path': v} for i, v in enumerate(sys.argv) if sys.argv[i - 1] == '--other']
+else: _saved = load_config().get('others') or []
+state['others'] = [make_other(o['path'], o.get('all')) for o in _saved]
+
+def split_rel(rel):
+    """Split a path from the page into (the folder it belongs to, the parts below it)."""
     parts = [p for p in (rel or '').replace('\\', '/').split('/') if p not in ('', '.')]
+    if not parts or not parts[0].startswith(':'): return root(), parts
+    for o in state['others']:
+        if o['id'] == parts[0]: return os.path.realpath(o['path']), parts[1:]
+    raise PermissionError('this folder is no longer in the sidebar')
+
+def resolve(rel):
+    """Turn a '/'-separated path from the page into an absolute path, refusing anything outside it."""
+    r, parts = split_rel(rel)
     if any(p == '..' or ':' in p for p in parts): raise PermissionError('bad path')
-    r = root(); p = os.path.realpath(os.path.join(r, *parts))
+    p = os.path.realpath(os.path.join(r, *parts))
     try: inside = os.path.commonpath([r, p]) == r
     except ValueError: inside = False   # different drive
     if not inside: raise PermissionError('outside folder')
     return p
+
+def is_base(rel):
+    return not split_rel(rel)[1]
 
 def mtime(path):
     return os.stat(path).st_mtime_ns // 1_000_000
@@ -62,12 +95,13 @@ def skip(entry, st):
     if n.startswith('.') or n.startswith('~$') or n.lower() in SKIP_FILES: return True
     return bool(getattr(st, 'st_file_attributes', 0) & HIDDEN)
 
-def scan(base):
+def scan(base, md_only=False):
     out = []
     def rec(d, rel):
         try: entries = list(os.scandir(d))
         except OSError: return
         for e in entries:
+            if md_only and e.is_file(follow_symlinks=False) and os.path.splitext(e.name)[1].lower() not in MD_ONLY_EXTS: continue
             try: st = e.stat(follow_symlinks=False)
             except OSError: continue
             if skip(e, st): continue
@@ -90,11 +124,11 @@ def trash(path):
     subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', cmd], check=True,
                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), capture_output=True)
 
-def pick_folder():
+def pick_folder(title, initial=None):
     import tkinter as tk
     from tkinter import filedialog
     w = tk.Tk(); w.withdraw(); w.attributes('-topmost', True)
-    try: return filedialog.askdirectory(initialdir=state['root'], title='Choose the folder to open in Notes', parent=w)
+    try: return filedialog.askdirectory(initialdir=initial, title=title, parent=w)
     finally: w.destroy()
 
 class Handler(BaseHTTPRequestHandler):
@@ -151,9 +185,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self.allowed(q): return self.send(403, 'forbidden', 'text/plain')
             rel = (q.get('path') or [''])[0]
             if path == '/api/tree':
-                r = root()
+                r = split_rel(rel)[0]
                 if not os.path.isdir(r): return self.send(404, {'error': f'Folder not found: {r}'})
-                return self.send(200, {'root': r, 'rootName': os.path.basename(r) or r, 'entries': scan(r)})
+                if rel: return self.send(200, {'entries': scan(r, not any(o['id'] == rel and o['all'] for o in state['others']))})
+                return self.send(200, {'root': r, 'rootName': os.path.basename(r) or r, 'others': list_others(), 'entries': scan(r)})
             if path == '/api/raw':
                 p = resolve(rel)
                 if not os.path.isfile(p): return self.send(404, 'not found', 'text/plain')
@@ -163,11 +198,11 @@ class Handler(BaseHTTPRequestHandler):
                 with open(p, 'rb') as f: data = f.read()
                 return self.send(200, data, ctype, {'X-Mtime': str(mtime(p)), 'Content-Disposition': 'inline'})
             if path == '/api/md-all':
-                out = {}; r = root()
-                for e in scan(r):
+                out = {}; base = rel + '/' if rel else ''
+                for e in scan(split_rel(rel)[0], True):
                     if 'd' not in e and e['p'].lower().endswith('.md') and e['s'] <= MAX_MD:
                         try:
-                            with open(resolve(e['p']), 'rb') as f: out[e['p']] = f.read().decode('utf-8', 'replace')
+                            with open(resolve(base + e['p']), 'rb') as f: out[e['p']] = f.read().decode('utf-8', 'replace')
                         except OSError: pass
                 return self.send(200, out)
             return self.send(404, 'not found', 'text/plain')
@@ -220,29 +255,48 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'mtime': mtime(p)})
             if path == '/api/rename':
                 src, dst = resolve(b['from']), resolve(b['to'])
+                if is_base(b['from']) or is_base(b['to']): return self.send(403, {'error': 'refusing to move the whole folder'})
                 if not os.path.exists(src): return self.send(404, {'error': 'not found'})
                 if os.path.exists(dst) and os.path.normcase(src) != os.path.normcase(dst): return self.send(409, {'error': 'already exists'})
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                os.rename(src, dst)
+                try: os.rename(src, dst)
+                except OSError as e:
+                    if getattr(e, 'winerror', 0) == 17: return self.send(400, {'error': 'the folders are on different drives'})
+                    raise
                 return self.send(200, {'ok': True})
             if path == '/api/open':
                 os.startfile(resolve(b['path']))
                 return self.send(200, {'ok': True})
             if path == '/api/reveal':
                 p = resolve(b['path'])
-                subprocess.Popen(f'explorer /select,"{p}"' if os.path.exists(p) else f'explorer "{root()}"')
+                subprocess.Popen(f'explorer /select,"{p}"' if os.path.exists(p) and not is_base(b['path']) else f'explorer "{split_rel(b["path"])[0]}"')
                 return self.send(200, {'ok': True})
             if path == '/api/trash':
                 p = resolve(b['path'])
-                if p == root(): return self.send(403, {'error': 'refusing to delete the whole folder'})
+                if is_base(b['path']): return self.send(403, {'error': 'refusing to delete the whole folder'})
                 trash(p)
                 return self.send(200, {'ok': not os.path.exists(p)})
             if path == '/api/pick-root':
-                with pick_lock: chosen = pick_folder()
+                with pick_lock: chosen = pick_folder('Choose the main folder to open in Notes', state['root'])
                 if not chosen: return self.send(200, {'cancelled': True})
                 state['root'] = os.path.normpath(chosen)
                 cfg = load_config(); cfg['root'] = state['root']; save_config(cfg)
                 return self.send(200, {'root': state['root']})
+            if path == '/api/add-other':
+                with pick_lock: chosen = pick_folder('Choose another folder to show in the sidebar')
+                if not chosen: return self.send(200, {'cancelled': True})
+                o = make_other(chosen)
+                if same_path(o['path'], state['root']): return self.send(409, {'error': 'that is already the main folder'})
+                had = next((x for x in state['others'] if same_path(x['path'], o['path'])), None)
+                if not had: state['others'].append(o); save_others()
+                return self.send(200, {'id': (had or o)['id'], 'others': list_others()})
+            if path in ('/api/set-other', '/api/remove-other'):   # removing only takes it out of the sidebar
+                if path == '/api/set-other':
+                    for o in state['others']:
+                        if o['id'] == b['id']: o['all'] = bool(b.get('all'))
+                else: state['others'] = [o for o in state['others'] if o['id'] != b['id']]
+                save_others()
+                return self.send(200, {'others': list_others()})
             return self.send(404, 'not found', 'text/plain')
         except PermissionError as e: self.send(403, str(e), 'text/plain')
         except KeyError as e: self.send(400, f'missing {e}', 'text/plain')

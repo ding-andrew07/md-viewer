@@ -12,6 +12,7 @@ const TOKEN = crypto.randomBytes(24).toString('base64url');
 const UPLOAD_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif']);
 const MAX_UPLOAD = 50 * 1024 * 1024, MAX_MD = 5 * 1024 * 1024;
 const SKIP_DIRS = new Set(['node_modules', '__pycache__', 'venv', 'site-packages', '$recycle.bin', 'system volume information']);
+const MD_ONLY_FILES = /\.(md|png|jpe?g|gif|webp|bmp|svg|avif|ico|pdf)$/i; // what a "Markdown only" folder lists: notes, plus what notes can embed
 const SKIP_FILES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
 const MIME = {
   md: 'text/markdown; charset=utf-8', txt: 'text/plain; charset=utf-8', csv: 'text/plain; charset=utf-8', json: 'application/json; charset=utf-8',
@@ -21,8 +22,9 @@ const MIME = {
   js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2', html: 'text/plain; charset=utf-8',
 };
 
-// --root and --selftest are for testing only; they use a separate, throwaway settings folder.
+// --root, --other (repeatable) and --selftest are for testing only; they use a separate, throwaway settings folder.
 const argVal = n => { const i = process.argv.indexOf(n); return i > 0 && i < process.argv.length - 1 ? process.argv[i + 1] : null; };
+const TEST_OTHERS = process.argv.filter((_, i, a) => a[i - 1] === '--other');
 const TEST_ROOT = argVal('--root'), SELFTEST = argVal('--selftest');
 if (TEST_ROOT || SELFTEST) app.setPath('userData', path.join(os.tmpdir(), 'notes-app-test-profile'));
 
@@ -66,9 +68,19 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'notes', privileges: { standard:
 const CONFIG = () => path.join(app.getPath('userData'), 'config.json');
 const loadConfig = () => { try { return JSON.parse(fs.readFileSync(CONFIG(), 'utf8')); } catch { return {}; } };
 const saveConfig = c => { fs.mkdirSync(path.dirname(CONFIG()), { recursive: true }); fs.writeFileSync(CONFIG(), JSON.stringify(c, null, 2)); };
-const state = { root: null };
+const state = { root: null, others: [] };
 
-/* ---------- paths: everything stays inside the chosen folder ---------- */
+/* ---------- other folders, shown under the main one ----------
+   Saved as { path, all } (all = every file type, otherwise Markdown only). The page addresses their files as ":id/path":
+   a file name can't contain ":", so this never clashes with a path in the main folder. The id comes from the folder's
+   path, so a folder that is removed and added again keeps its groups and hidden items. */
+const otherId = p => ':' + crypto.createHash('sha1').update(p.toLowerCase()).digest('hex').slice(0, 10);
+const makeOther = (p, all = false) => { p = path.normalize(p); return { id: otherId(p), path: p, name: path.basename(p) || p, all: !!all }; };
+const samePath = (a, b) => realOrSelf(a).toLowerCase() === realOrSelf(b).toLowerCase();
+const listOthers = () => state.others.filter(o => !samePath(o.path, state.root)); // not shown twice while it is the main folder
+const saveOthers = () => { if (!TEST_ROOT) saveConfig({ ...loadConfig(), others: state.others.map(o => ({ path: o.path, all: o.all })) }); };
+
+/* ---------- paths: everything stays inside the chosen folders ---------- */
 class Refused extends Error {}
 const realOrSelf = p => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 const rootDir = () => realOrSelf(state.root);
@@ -77,23 +89,32 @@ function realDeep(p) { // resolve links in the part of the path that exists, kee
   while (!fs.existsSync(cur)) { const up = path.dirname(cur); if (up === cur) break; rest.unshift(path.basename(cur)); cur = up; }
   return path.join(realOrSelf(cur), ...rest);
 }
+const partsOf = rel => String(rel || '').replace(/\\/g, '/').split('/').filter(x => x && x !== '.');
+function baseDir(rel) { // the folder a path belongs to: the main one, or another one (":id/...")
+  const first = partsOf(rel)[0] || '';
+  if (!first.startsWith(':')) return rootDir();
+  const o = state.others.find(x => x.id === first); if (!o) throw new Refused('this folder is no longer in the sidebar');
+  return realOrSelf(o.path);
+}
 function resolveRel(rel) {
-  const parts = String(rel || '').replace(/\\/g, '/').split('/').filter(x => x && x !== '.');
+  const r = baseDir(rel), parts = partsOf(rel); if (parts[0] && parts[0].startsWith(':')) parts.shift();
   if (parts.some(x => x === '..' || x.includes(':'))) throw new Refused('bad path');
-  const r = rootDir(), p = realDeep(path.join(r, ...parts));
+  const p = realDeep(path.join(r, ...parts));
   const inside = path.relative(r, p);
   if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Refused('outside folder');
   return p;
 }
+const isBase = rel => resolveRel(rel).toLowerCase() === baseDir(rel).toLowerCase();
 const msOf = st => (st.mtimeNs / 1000000n).toString();
 const mtime = async p => msOf(await fsp.stat(p, { bigint: true }));
 
-async function scan(base) {
+async function scan(base, mdOnly = false) {
   const out = [];
   async function rec(dir, rel) {
-    let ents; try { ents = await fsp.readdir(dir); } catch { return; }
-    await Promise.all(ents.map(async n => {
-      const l = n.toLowerCase();
+    let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    await Promise.all(ents.map(async ent => {
+      const n = ent.name, l = n.toLowerCase();
+      if (mdOnly && ent.isFile() && !MD_ONLY_FILES.test(n)) return; // skipped before stat, which is the slow part in a big repo
       if (n.startsWith('.') || n.startsWith('~$') || SKIP_FILES.has(l)) return;
       const full = path.join(dir, n), p = rel ? rel + '/' + n : n;
       let st; try { st = await fsp.lstat(full, { bigint: true }); } catch { return; }
@@ -156,9 +177,11 @@ async function handle(req) {
 
     if (method === 'GET') {
       if (route === '/api/tree') {
-        const r = rootDir();
+        const r = baseDir(rel);
         if (!fs.existsSync(r) || !fs.statSync(r).isDirectory()) return reply(404, { error: `Folder not found: ${r}` });
-        return reply(200, { root: r, rootName: path.basename(r) || r, entries: await scan(r) });
+        if (rel) return reply(200, { entries: await scan(r, !state.others.find(o => o.id === rel)?.all) });
+        const entries = await scan(r);
+        return reply(200, { root: r, rootName: path.basename(r) || r, others: listOthers(), entries });
       }
       if (route === '/api/raw') {
         const p = resolveRel(rel);
@@ -166,10 +189,10 @@ async function handle(req) {
         return sendFile(p, req);
       }
       if (route === '/api/md-all') {
-        const out = {};
-        for (const e of await scan(rootDir())) {
+        const out = {}, base = rel ? rel + '/' : '';
+        for (const e of await scan(baseDir(rel), true)) {
           if (e.d || !e.p.toLowerCase().endsWith('.md') || e.s > MAX_MD) continue;
-          try { out[e.p] = (await fsp.readFile(resolveRel(e.p))).toString('utf8'); } catch {}
+          try { out[e.p] = (await fsp.readFile(resolveRel(base + e.p))).toString('utf8'); } catch {}
         }
         return reply(200, out);
       }
@@ -208,10 +231,12 @@ async function handle(req) {
     }
     if (route === '/api/rename') {
       const src = resolveRel(need('from')), dst = resolveRel(need('to'));
+      if (isBase(b.from) || isBase(b.to)) return reply(403, { error: 'refusing to move the whole folder' });
       if (!fs.existsSync(src)) return reply(404, { error: 'not found' });
       if (fs.existsSync(dst) && src.toLowerCase() !== dst.toLowerCase()) return reply(409, { error: 'already exists' });
       await fsp.mkdir(path.dirname(dst), { recursive: true });
-      await fsp.rename(src, dst);
+      try { await fsp.rename(src, dst); }
+      catch (e) { if (e.code === 'EXDEV') return reply(400, { error: 'the folders are on different drives' }); throw e; }
       return reply(200, { ok: true });
     }
     if (route === '/api/open') {
@@ -220,21 +245,37 @@ async function handle(req) {
     }
     if (route === '/api/reveal') {
       const p = resolveRel(b.path || '');
-      if (b.path && fs.existsSync(p)) shell.showItemInFolder(p); else shell.openPath(rootDir());
+      if (!isBase(b.path) && fs.existsSync(p)) shell.showItemInFolder(p); else shell.openPath(baseDir(b.path));
       return reply(200, { ok: true });
     }
     if (route === '/api/trash') {
       const p = resolveRel(need('path'));
-      if (p.toLowerCase() === rootDir().toLowerCase()) return reply(403, { error: 'refusing to delete the whole folder' });
+      if (isBase(b.path)) return reply(403, { error: 'refusing to delete the whole folder' });
       await shell.trashItem(p);
       return reply(200, { ok: !fs.existsSync(p) });
     }
     if (route === '/api/pick-root') {
-      const res = await dialog.showOpenDialog(win, { title: 'Choose the folder to open in Notes', defaultPath: state.root, properties: ['openDirectory'] });
+      const res = await dialog.showOpenDialog(win, { title: 'Choose the main folder to open in Notes', defaultPath: state.root, properties: ['openDirectory'] });
       if (res.canceled || !res.filePaths.length) return reply(200, { cancelled: true });
       state.root = path.normalize(res.filePaths[0]);
       if (!TEST_ROOT) saveConfig({ ...loadConfig(), root: state.root });
       return reply(200, { root: state.root });
+    }
+    if (route === '/api/add-other') {
+      const res = await dialog.showOpenDialog(win, { title: 'Choose another folder to show in the sidebar', properties: ['openDirectory'] });
+      if (res.canceled || !res.filePaths.length) return reply(200, { cancelled: true });
+      const o = makeOther(res.filePaths[0]);
+      if (samePath(o.path, state.root)) return reply(409, { error: 'that is already the main folder' });
+      const had = state.others.find(x => samePath(x.path, o.path));
+      if (!had) { state.others.push(o); saveOthers(); }
+      return reply(200, { id: (had || o).id, others: listOthers() });
+    }
+    if (route === '/api/set-other' || route === '/api/remove-other') { // removing only takes it out of the sidebar
+      const o = state.others.find(x => x.id === need('id'));
+      if (o && route === '/api/set-other') o.all = !!b.all;
+      else state.others = state.others.filter(x => x !== o);
+      saveOthers();
+      return reply(200, { others: listOthers() });
     }
     return reply(404, 'not found');
   } catch (e) {
@@ -333,6 +374,8 @@ else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
     state.root = TEST_ROOT || loadConfig().root || process.env.OneDrive || os.homedir();
+    const saved = TEST_ROOT ? TEST_OTHERS.map(p => ({ path: p })) : loadConfig().others;
+    state.others = (Array.isArray(saved) ? saved : []).filter(o => o && typeof o.path === 'string').map(o => makeOther(o.path, o.all));
     Menu.setApplicationMenu(null);
     if (DEV) devRebuild();
     protocol.handle('notes', handle);

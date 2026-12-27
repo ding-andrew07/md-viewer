@@ -86,6 +86,11 @@ body.no-right #right,body.no-left #left,body.no-left #resizer{display:none}
 .tree-item.other:hover .label,.tree-item.other.active .label{color:var(--text)}
 .ext-badge{flex:none;font-size:9.5px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;color:var(--faint);background:var(--bg3);border-radius:3px;padding:0 4px;line-height:15px}
 .tree-children{margin-left:15px;border-left:1px solid #343434;padding-left:3px}
+/* other folders: each in its own section below the main folder, set off by a thin line */
+.other-root{border-top:1px solid var(--border);margin-top:12px;padding-top:8px}
+.tree-item.other-head{font-weight:600}
+.other-mode{flex:none;background:none;border:1px solid var(--border);border-radius:4px;padding:0 6px;font-size:10.5px;font-weight:600;line-height:16px;color:var(--muted);cursor:pointer}
+.other-mode:hover{color:var(--text);border-color:var(--accent)}
 .empty-note{color:var(--faint);font-size:13px;padding:10px}
 
 .search-result{padding:6px 8px;border-radius:5px;cursor:pointer;margin-bottom:2px}
@@ -350,6 +355,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
     </div>
     <div class="vault-bar">
       <div class="vault-name" id="vault-name" title="Change folder"></div>
+      <button class="icon-btn" id="btn-add-other" title="Show another folder below this one"></button>
       <button class="icon-btn" id="btn-settings" title="Settings"></button>
     </div>
   </aside>
@@ -494,13 +500,16 @@ async function api(method, url, body, headers = {}) {
 }
 const q = p => encodeURIComponent(p);
 const rawURL = (p, v = '') => `/api/raw?path=${q(p)}&t=${q(TOKEN)}&v=${v}`;
-const absPath = p => S.rootAbs + (p ? '\\' + p.replace(/\//g, '\\') : '');
+const absPath = p => { const o = otherOf(p), rel = o ? p.slice(o.id.length + 1) : p; return (o ? o.path : S.rootAbs) + (rel ? '\\' + rel.replace(/\//g, '\\') : ''); };
 async function openExternal(p) { try { await api('POST', '/api/open', { path: p }); toast('Opening ' + basename(p) + '…', 1500); } catch (e) { toast('Could not open: ' + e.message, 5000); } }
 async function reveal(p) { try { await api('POST', '/api/reveal', { path: p }); } catch (e) { toast('Could not show in Explorer: ' + e.message); } }
 
 /* ---------- state ---------- */
 const S = {
   rootAbs: '', rootName: '',
+  others: [],            // other folders shown below the main one: {id, path, name, all}. Their files have paths like ":id/sub/file.md"
+  trees: new Map(),      // '' (main folder) or an other folder's id -> {entries, error}, as last scanned
+  scanNo: {}, scans: 0, busy: new Set(), startNo: 0,
   entries: new Map(),    // path -> {path, fname, name, dir, ext, isMd, size, mtime}
   files: new Map(),      // md notes only: path -> entry
   extraDirs: new Set(),
@@ -518,7 +527,17 @@ const S = {
   showAttach: localStorage.getItem('mdv.showAttach') === '1',   // Attachments folders are hidden unless this is on
   sort: localStorage.getItem('mdv.sort') || 'name-asc',
 };
-const key = k => 'mdv:' + S.rootAbs + ':' + k;
+// Settings are kept per main folder, except those about files in other folders: these stay the same whichever main folder is open.
+const key = (k, path = '') => rootOf(path) ? 'mdv:other:' + k : 'mdv:' + S.rootAbs + ':' + k;
+const readJSON = (k, dflt) => { try { return JSON.parse(localStorage.getItem(k)) ?? dflt; } catch { return dflt; } };
+
+/* ---------- other folders ---------- */
+const rootOf = p => p[0] === ':' ? p.split('/', 1)[0] : '';             // which folder a path is in: '' = the main one
+const otherOf = p => p[0] === ':' ? S.others.find(o => o.id === rootOf(p)) : undefined;
+const show = p => { const o = otherOf(p); return o ? o.name + p.slice(o.id.length) : p; };   // a path as shown to you
+const showDir = d => show(d) || S.rootName;
+const showsAll = p => { const o = otherOf(p); return o ? o.all : S.showAll; };   // every file type, or Markdown only?
+const notFoundMsg = (p, from = '') => { const o = otherOf(from); return o && !o.all ? `“${p}” isn't available: only Markdown files are loaded from ${o.name}. Click MD next to its name to include all file types.` : 'Not found: ' + p; };
 
 function makeEntry(e) {
   const fname = basename(e.p), ext = e.d ? '' : extOf(fname), isMd = !e.d && ext === 'md';
@@ -535,20 +554,38 @@ function reindexNames() {
 }
 
 /* ---------- loading the folder ---------- */
-async function loadTree() {
-  const r = await (await api('GET', '/api/tree')).json();
-  const changedRoot = r.root !== S.rootAbs;
-  S.rootAbs = r.root; S.rootName = r.rootName;
-  S.entries = new Map(r.entries.map(e => [e.p, makeEntry(e)]));
-  for (const d of [...S.extraDirs]) if (S.entries.has(d)) S.extraDirs.delete(d);
+// Scan one folder ('' = the main one). Returns false if a newer scan of it has started since: that one has the news.
+async function loadRoot(id) {
+  const n = S.scanNo[id] = (S.scanNo[id] || 0) + 1; S.scans++;
+  try {
+    let r = null, error = '';
+    try { r = await (await api('GET', '/api/tree' + (id ? '?path=' + q(id) : ''))).json(); }
+    catch (e) { if (!id) throw e; error = e.status === 404 ? 'Folder not found' : e.message; }
+    if (S.scanNo[id] !== n) return false;
+    if (!id) { S.rootAbs = r.root; S.rootName = r.rootName; S.others = r.others || []; }
+    S.trees.set(id, { entries: (r ? r.entries : []).map(e => makeEntry(id ? { ...e, p: id + '/' + e.p } : e)), error });
+    return true;
+  } finally { S.scans--; }
+}
+function mergeTrees() {
+  S.entries = new Map();
+  for (const id of ['', ...S.others.map(o => o.id)]) for (const e of S.trees.get(id)?.entries || []) S.entries.set(e.path, e);
+  for (const d of [...S.extraDirs]) if (S.entries.has(d) && showsAll(d)) S.extraDirs.delete(d);
   reindexNames();
   for (const p of [...S.contents.keys()]) if (!S.files.has(p)) S.contents.delete(p);
-  return changedRoot;
+}
+// rescan the given folders, or all of them; returns those whose scan was overtaken by a newer one
+async function loadTree(roots) {
+  const ids = roots ? [...new Set(roots)] : ['', ...S.others.map(o => o.id)];
+  const ok = await Promise.all(ids.map(loadRoot));
+  mergeTrees();
+  return new Set(ids.filter((_, i) => !ok[i]));
 }
 async function start() {
+  const startNo = ++S.startNo;
   $('#welcome').hidden = true;
   setStatusLeft('Scanning folder…');
-  try { await loadTree(); }
+  try { await loadTree(['']); }
   catch (e) {
     $('#welcome-msg').textContent = e.status === 403 ? 'This page has to be opened through the Notes launcher (Notes.cmd).' : e.message;
     $('#welcome').hidden = false; return;
@@ -556,16 +593,64 @@ async function start() {
   S.cur = null; S.active = null; S.history = []; S.hpos = -1; S.contents.clear(); S.indexed = false;
   S.sel.clear(); S.selAnchor = null; S.undo = []; S.redo = [];
   $('#vault-name').innerHTML = ICONS.vault + '<span>' + esc(S.rootName) + '</span>';
-  $('#vault-name').title = S.rootAbs + ' — click to change folder';
-  try { S.expanded = new Set(JSON.parse(localStorage.getItem(key('expanded')) || '[]')); } catch { S.expanded = new Set(); }
-  try { S.recent = JSON.parse(localStorage.getItem(key('recent')) || '[]').filter(p => S.files.has(p)); } catch { S.recent = []; }
+  $('#vault-name').title = S.rootAbs + ' — click to change the main folder';
+  S.expanded = loadPathSet('expanded'); S.recent = readJSON(key('recent'), []);
   loadGroups();
-  try { S.hidden = new Set(JSON.parse(localStorage.getItem(key('hidden')) || '[]')); } catch { S.hidden = new Set(); }
+  S.hidden = loadPathSet('hidden');
   updateCounts();
   renderTree(); showEmpty();
   const last = localStorage.getItem(key('last'));
-  if (last && S.entries.has(last)) await openPath(last);
-  buildIndex();
+  if (last && !rootOf(last) && S.entries.has(last)) await openPath(last);
+  const indexed = [buildIndex('')];
+  // the other folders may be huge, so the main one is usable while they load
+  await Promise.all(S.others.map(async o => {
+    if (!await loadRoot(o.id) || S.startNo !== startNo) return;
+    mergeTrees(); renderTree();
+    if (last && rootOf(last) === o.id && !S.active && S.entries.has(last)) await openPath(last);
+    indexed.push(buildIndex(o.id));
+  }));
+  await Promise.all(indexed);
+  if (S.startNo !== startNo) return;
+  S.indexed = true; updateCounts();
+  if (!$('#panel-search').hidden && $('#search-input').value) runSearch();
+}
+// sets of paths (expanded folders, hidden items), stored apart for the main folder and the other folders
+const loadPathSet = k => new Set([...readJSON(key(k), []), ...readJSON(key(k, ':'), [])]);
+function savePathSet(k, set) {
+  localStorage.setItem(key(k), JSON.stringify([...set].filter(p => !rootOf(p))));
+  localStorage.setItem(key(k, ':'), JSON.stringify([...set].filter(rootOf)));
+}
+async function addOther() {
+  toast('A folder picker opened — it may be behind this window.', 4000);
+  try {
+    const r = await (await api('POST', '/api/add-other')).json();
+    if (r.cancelled) return;
+    setOthers(r.others); S.expanded.add(r.id); saveExpanded();
+    showSidePanel('files'); renderTree();
+    await refresh(false, [r.id]);
+    document.querySelector(`.other-root[data-root="${CSS.escape(r.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  } catch (e) { toast('Could not add the folder: ' + e.message, 5000); }
+}
+function setOthers(others) { S.others = others; S.scanNo[''] = (S.scanNo[''] || 0) + 1; }   // (a main-folder scan under way still has the old list)
+async function setOtherAll(id, all) {
+  if (S.busy.has(id)) return;
+  S.busy.add(id); renderTree();
+  try {
+    if (isDirty()) await saveNow();
+    setOthers((await (await api('POST', '/api/set-other', { id, all })).json()).others);
+    await refresh(true, [id]);
+  } catch (e) { toast('Could not switch: ' + e.message, 5000); }
+  S.busy.delete(id); renderTree(); updateCounts();
+}
+async function removeOther(id) {
+  const o = otherOf(id); if (!o) return;
+  if (isDirty()) await saveNow();
+  try { setOthers((await (await api('POST', '/api/remove-other', { id })).json()).others); }
+  catch (e) { return toast('Could not remove it: ' + e.message, 5000); }
+  S.trees.delete(id); mergeTrees();
+  if (rootOf(S.selectedDir) === id) S.selectedDir = '';
+  dropMissing(); renderTree(); updateCounts();
+  toast(`Removed ${o.name} from the sidebar. Its files are untouched.`, 3500);
 }
 async function changeFolder() {
   if (isDirty()) await saveNow();
@@ -575,31 +660,40 @@ async function changeFolder() {
     if (!r.cancelled) await start();
   } catch (e) { toast('Could not change folder: ' + e.message); }
 }
-async function refresh(quiet = false) {
-  const before = [...S.entries.keys()].join('\n');
-  try { await loadTree(); } catch (e) { if (!quiet) toast('Rescan failed: ' + e.message); return; }
-  if (S.active && !S.entries.has(S.active)) { S.cur = null; S.active = null; showEmpty(); }
+// close or deselect what is no longer there
+function dropMissing(overtaken = new Set()) {
+  if (S.active && !S.entries.has(S.active) && !overtaken.has(rootOf(S.active))) { S.cur = null; S.active = null; showEmpty(); }
   for (const p of S.sel) if (!S.entries.has(p) && !S.extraDirs.has(p)) S.sel.delete(p);
+}
+// roots: only rescan these folders ('' = main). After a change in one folder there's no need to rescan a huge other one.
+async function refresh(quiet = false, roots = null) {
+  const before = [...S.entries.keys()].join('\n');
+  let overtaken; try { overtaken = await loadTree(roots); } catch (e) { if (!quiet) toast('Rescan failed: ' + e.message); return; }
+  dropMissing(overtaken);
   const changed = before !== [...S.entries.keys()].join('\n');
   if (changed || !quiet) { renderTree(); updateCounts(); }
   if (changed) { indexMissing(); }
 }
-function updateCounts() { setStatusLeft(`${S.files.size} notes · ${S.entries.size - S.files.size} other items`); }
+function updateCounts() {
+  let other = 0; for (const e of S.entries.values()) if (!e.isMd && (!rootOf(e.path) || showsAll(e.path))) other++;
+  setStatusLeft(`${S.files.size} notes · ${other} other items`);
+}
 
 /* ---------- background index (for search) ---------- */
-async function buildIndex() {
+async function buildIndex(id) {
   const rootAtStart = S.rootAbs;
   setStatusLeft('Indexing notes…');
   try {
-    const all = await (await api('GET', '/api/md-all')).json();
-    if (S.rootAbs !== rootAtStart) return;
-    for (const [p, t] of Object.entries(all)) if (!S.contents.has(p)) S.contents.set(p, norm(t));
+    const all = await (await api('GET', '/api/md-all' + (id ? '?path=' + q(id) : ''))).json();
+    if (id ? !otherOf(id) : S.rootAbs !== rootAtStart) return;
+    for (const [rel, t] of Object.entries(all)) { const p = join(id, rel); if (!S.contents.has(p)) S.contents.set(p, norm(t)); }
   } catch (e) { console.warn('index failed', e); }
-  S.indexed = true; updateCounts();
-  if (!$('#panel-search').hidden && $('#search-input').value) runSearch();
+  updateCounts();
 }
 async function indexMissing() {
-  for (const p of S.files.keys()) if (!S.contents.has(p)) {
+  const missing = [...S.files.keys()].filter(p => !S.contents.has(p));
+  if (missing.length > 30) { for (const id of new Set(missing.map(rootOf))) await buildIndex(id); return; }   // e.g. a folder was just added
+  for (const p of missing) {
     try { S.contents.set(p, norm(await (await api('GET', rawURL(p))).text())); } catch {}
   }
 }
@@ -619,10 +713,13 @@ function pickBest(cands, from) {
 function resolveIn(lp, from, lowerMap, nameMap, keyFn) {
   const p = lp.replace(/\\/g, '/').trim(); if (!p) return null;
   const lower = keyFn(p).toLowerCase().replace(/^\/+/, '');
-  if (lowerMap.has(lower)) return lowerMap.get(lower);
-  const rel = keyFn(normPath(join(dirname(from), p))).toLowerCase();
+  if (rootOf(p) && lowerMap.has(lower)) return lowerMap.get(lower);   // already a full path in another folder
+  // a link only finds files in the folder its note is in, so a repo's READMEs don't get mixed up with your notes
+  const root = rootOf(from), fromRel = root ? from.slice(root.length + 1) : from;
+  const full = join(root, lower); if (lowerMap.has(full)) return lowerMap.get(full);
+  const rel = join(root, keyFn(normPath(join(dirname(fromRel), p))).toLowerCase());
   if (lowerMap.has(rel)) return lowerMap.get(rel);
-  let c = nameMap.get(lower.split('/').pop()); if (!c) return null;
+  let c = (nameMap.get(lower.split('/').pop()) || []).filter(x => rootOf(x) === root); if (!c.length) return null;
   if (lower.includes('/')) { const c2 = c.filter(x => keyFn(x).toLowerCase().endsWith('/' + lower)); if (c2.length) c = c2; }
   return pickBest(c, from);
 }
@@ -840,12 +937,12 @@ function buildTree(filter) {
   for (const e of S.entries.values()) {
     if (!S.showAttach && inAttachments(e.path)) continue;
     if (isHidden(e.path)) continue;
-    if (e.dir) { if (S.showAll && !filter) ensure(e.path); continue; }
-    if (!S.showAll && !e.isMd) continue;
+    if (e.dir) { if (!filter && showsAll(e.path)) ensure(e.path); continue; }
+    if (!e.isMd && !showsAll(e.path)) continue;
     if (filter && !e.fname.toLowerCase().includes(filter)) continue;
     ensure(dirname(e.path)).files.push(e);
   }
-  if (!filter) for (const d of S.extraDirs) if ((S.showAttach || !inAttachments(d)) && !isHidden(d)) ensure(d);
+  if (!filter) for (const d of S.extraDirs) if ((S.showAttach || !inAttachments(d)) && !isHidden(d) && (!rootOf(d) || otherOf(d))) ensure(d);
   return root;
 }
 function renderNode(node, filter) {
@@ -857,7 +954,7 @@ function renderNode(node, filter) {
     const row = document.createElement('div');
     row.className = 'tree-item file' + (f.isMd ? '' : ' other') + (S.active === f.path ? ' active' : '') + (S.sel.has(f.path) ? ' multi' : '');
     row.dataset.path = f.path; row.draggable = true;
-    row.title = f.isMd ? f.path : `${f.path}\n${fmtSize(f.size)} · modified ${fmtDate(f.mtime)}\nDouble-click to open in its app`;
+    row.title = f.isMd ? show(f.path) : `${show(f.path)}\n${fmtSize(f.size)} · modified ${fmtDate(f.mtime)}\nDouble-click to open in its app`;
     row.innerHTML = `<span class="label">${esc(f.isMd ? f.name : stripExt(f.fname))}</span>` + (f.isMd ? '' : `<span class="ext-badge">${esc(f.ext || 'file')}</span>`);
     return [row];
   };
@@ -865,7 +962,7 @@ function renderNode(node, filter) {
     const open = !!filter || S.expanded.has(d.path);
     const row = document.createElement('div');
     row.className = 'tree-item folder' + (open ? ' open' : '') + (S.selectedDir === d.path ? ' selected' : '') + (S.sel.has(d.path) ? ' multi' : '');
-    row.dataset.dir = d.path; row.title = d.path; row.draggable = true;
+    row.dataset.dir = d.path; row.title = show(d.path); row.draggable = true;
     row.innerHTML = ICONS.chev + `<span class="label">${esc(d.name)}</span>`;
     if (!open) return [row];
     const kids = document.createElement('div'); kids.className = 'tree-children'; kids.append(renderNode(d, filter));
@@ -897,14 +994,31 @@ function renderTree() {
   const tree = $('#tree'); const top = tree.parentElement.scrollTop;
   tree.innerHTML = '';
   if (filter === 'hidden') tree.append(hiddenList());   // the only place hidden items show up
-  tree.append(renderNode(buildTree(filter), filter));
-  if (!tree.childElementCount) tree.innerHTML = `<div class="empty-note">${filter ? 'Nothing matches' : 'This folder is empty'}</div>`;
+  const root = buildTree(filter), others = S.others.map(o => [o, root.dirs.get(o.id)]);
+  for (const o of S.others) root.dirs.delete(o.id);
+  tree.append(renderNode(root, filter));
+  if (!tree.childElementCount && !(filter && others.some(([, n]) => n))) tree.innerHTML = `<div class="empty-note">${filter ? 'Nothing matches' : 'This folder is empty'}</div>`;
+  for (const [o, node] of others) if (node || !filter) tree.append(otherSection(o, node, filter));
   tree.parentElement.scrollTop = top;
+}
+
+// another folder: its name (click to fold), the MD/All switch and its tree
+function otherSection(o, node, filter) {
+  const sec = document.createElement('div'); sec.className = 'other-root'; sec.dataset.root = o.id;
+  const open = !!filter || S.expanded.has(o.id), t = S.trees.get(o.id), busy = !t || S.busy.has(o.id);
+  const head = document.createElement('div'); head.className = 'tree-item folder other-head' + (open ? ' open' : ''); head.dataset.dir = o.id; head.title = o.path;
+  head.innerHTML = ICONS.chev + `<span class="label">${esc(o.name)}</span><button class="other-mode" title="${o.all ? 'Showing all file types. Click to show Markdown files only.' : 'Showing Markdown files only. Click to show all file types.'}">${busy ? '…' : o.all ? 'All' : 'MD'}</button>`;
+  sec.append(head);
+  if (!open) return sec;
+  const kids = document.createElement('div'); kids.className = 'tree-children';
+  if (node) kids.append(renderNode(node, filter));
+  if (!kids.childElementCount) kids.innerHTML = `<div class="empty-note">${esc(!t ? 'Loading…' : t.error || (o.all ? 'This folder is empty' : 'No Markdown files here'))}</div>`;
+  sec.append(kids); return sec;
 }
 
 /* ---------- hidden items: left out of the sidebar; type "hidden" in the filter box to see them and unhide ---------- */
 const isHidden = p => { for (let x = p; x; x = dirname(x)) if (S.hidden.has(x)) return true; return false; };
-function saveHidden() { localStorage.setItem(key('hidden'), JSON.stringify([...S.hidden])); }
+function saveHidden() { savePathSet('hidden', S.hidden); }
 function hidePaths(paths) {
   paths = topLevel(paths); if (!paths.length) return;
   for (const p of paths) S.hidden.add(p);
@@ -915,15 +1029,15 @@ function hidePaths(paths) {
 function unhide(path) { S.hidden.delete(path); saveHidden(); renderTree(); toast(`“${basename(path)}” is back in the sidebar`, 2500); }
 function hiddenList() {
   const frag = document.createDocumentFragment();
-  const items = [...S.hidden].sort((a, b) => collator.compare(a, b));
+  const items = [...S.hidden].filter(p => !rootOf(p) || otherOf(p)).sort((a, b) => collator.compare(a, b));
   const head = document.createElement('div'); head.className = 'hidden-head';
   head.textContent = items.length ? `Hidden (${items.length}) · right-click to unhide` : 'Nothing is hidden';
   frag.append(head);
   for (const p of items) {
     const e = S.entries.get(p), isDir = !e || e.dir;
     const row = document.createElement('div'); row.className = 'tree-item hidden-row' + (isDir ? ' folder' : ''); row.dataset.hidden = p;
-    row.title = p + (e ? '' : '\n(no longer exists)') + '\nRight-click to unhide';
-    row.innerHTML = (isDir ? ICONS.chev : '') + `<span class="label">${esc(e && !isDir ? (e.isMd ? e.name : stripExt(e.fname)) : basename(p))}<span class="h-where">${esc(dirname(p) || S.rootName)}</span></span>` + (e && !isDir && !e.isMd ? `<span class="ext-badge">${esc(e.ext || 'file')}</span>` : '');
+    row.title = show(p) + (e ? '' : '\n(no longer exists)') + '\nRight-click to unhide';
+    row.innerHTML = (isDir ? ICONS.chev : '') + `<span class="label">${esc(e && !isDir ? (e.isMd ? e.name : stripExt(e.fname)) : basename(p))}<span class="h-where">${esc(showDir(dirname(p)))}</span></span>` + (e && !isDir && !e.isMd ? `<span class="ext-badge">${esc(e.ext || 'file')}</span>` : '');
     frag.append(row);
   }
   return frag;
@@ -949,17 +1063,21 @@ const newGroupObj = name => ({ id: 'g' + Date.now().toString(36) + Math.random()
 const groupsOf = dir => S.groups[dir] || [];
 const findGroup = (dir, id) => groupsOf(dir).find(g => g.id === id);
 const groupOfItem = p => groupsOf(dirname(p)).find(g => g.items.includes(p));
-function saveGroups() { localStorage.setItem(key('groups'), JSON.stringify(S.groups)); }
+function saveGroups() {   // stored apart for the main folder and the other folders, like savePathSet
+  const pick = other => JSON.stringify(Object.fromEntries(Object.entries(S.groups).filter(([d]) => !!rootOf(d) === other)));
+  localStorage.setItem(key('groups'), pick(false)); localStorage.setItem(key('groups', ':'), pick(true));
+}
 function loadGroups() {
   let g = null; try { g = JSON.parse(localStorage.getItem(key('groups')) || 'null'); } catch {}
   if (g && typeof g === 'object') S.groups = g;
   else {   // first run: the old "Pin to top of folder" pins become a "Pinned" group in each folder
-    S.groups = {};
+    S.groups = readJSON(key('groups', ':'), {});   // (so that saving below keeps them)
     let pins = []; try { pins = JSON.parse(localStorage.getItem(key('pinned')) || '[]'); } catch {}
     for (const p of pins) { const gs = (S.groups[dirname(p)] ||= []); if (!gs.length) gs.push(newGroupObj('Pinned')); gs[0].items.push(p); }
     saveGroups();
   }
   localStorage.removeItem(key('pinned'));
+  Object.assign(S.groups, readJSON(key('groups', ':'), {}));
 }
 function changeGroups(label, fn) {
   const before = JSON.stringify(S.groups);
@@ -978,12 +1096,13 @@ function placeInGroup(dir, gid, paths, anchor = null, after = false) {
   g.items.splice(i < 0 ? g.items.length : i + (after ? 1 : 0), 0, ...paths);
 }
 function forgetInGroups(path) {   // something was deleted
+  for (const d of [...S.extraDirs]) if (d === path || d.startsWith(path + '/')) S.extraDirs.delete(d);
   for (const h of [...S.hidden]) if (h === path || h.startsWith(path + '/')) S.hidden.delete(h); saveHidden();
   for (const d of Object.keys(S.groups)) if (d === path || d.startsWith(path + '/')) delete S.groups[d];
   for (const gs of Object.values(S.groups)) for (const g of gs) g.items = g.items.filter(p => p !== path && !p.startsWith(path + '/'));
 }
 async function newGroup(dir, paths = []) {
-  const name = (await askText(`New group in “${dir || S.rootName}”`, 'New group') || '').trim(); if (!name) return;
+  const name = (await askText(`New group in “${showDir(dir)}”`, 'New group') || '').trim(); if (!name) return;
   if (dir) { S.expanded.add(dir); saveExpanded(); }
   changeGroups(`new group “${name}”`, () => { const g = newGroupObj(name); (S.groups[dir] ||= []).push(g); placeInGroup(dir, g.id, paths); });
 }
@@ -1022,14 +1141,14 @@ function groupItemsFor(path) {
   ];
 }
 function setTheme(t) { S.theme = t; localStorage.setItem('mdv.theme', t); document.body.classList.toggle('paper', t === 'paper'); if (ED) ED.view.requestMeasure(); }
-function saveExpanded() { localStorage.setItem(key('expanded'), JSON.stringify([...S.expanded])); }
+function saveExpanded() { savePathSet('expanded', S.expanded); }
 function expandTo(path) { let d = dirname(path); while (d) { S.expanded.add(d); d = dirname(d); } saveExpanded(); }
 
 /* ---------- opening things ---------- */
 function isDirty() { return !!S.cur && S.cur.text !== S.cur.savedText; }
 function pushHistory(path) { if (S.history[S.hpos] === path) return; S.history = S.history.slice(0, S.hpos + 1); S.history.push(path); S.hpos = S.history.length - 1; }
 async function openPath(path, opts = {}) {
-  const e = S.entries.get(path); if (!e || e.dir) return toast('Not found: ' + path);
+  const e = S.entries.get(path); if (!e || e.dir) return toast('Not found: ' + show(path));
   return e.isMd ? openNote(path, opts) : openFile(path, opts);
 }
 async function readNote(path) {
@@ -1060,7 +1179,7 @@ async function openFile(path, opts = {}) {
   showFile(S.entries.get(path));
 }
 function setCrumbs(path, name) {
-  const parts = dirname(path).split('/').filter(Boolean);
+  const parts = show(dirname(path)).split('/').filter(Boolean);
   $('#crumbs').innerHTML = parts.map(esc).join(' / ') + (parts.length ? ' / ' : '') + `<b>${esc(name)}</b>`;
   document.title = name + ' — ' + S.rootName;
 }
@@ -1160,7 +1279,7 @@ function makeEditor() {
       if (href.startsWith('#')) return scrollEditorToHeading(safeDecode(href.slice(1)));
       const [p, sub = ''] = safeDecode(href).split('#'); const from = S.cur ? S.cur.path : '';
       const r = resolveNote(p, from) || resolveAttachment(p, from);
-      if (r) openPath(r, { sub }); else toast('Not found: ' + p);
+      if (r) openPath(r, { sub }); else toast(notFoundMsg(p, from), 5000);
     },
     embed: (target, alias, isMdImage) => {
       const from = S.cur ? S.cur.path : '';
@@ -1204,11 +1323,11 @@ function makeEditor() {
     menu: (x, y, items) => showMenu(x, y, items),
     getFolds: () => getFolds(),
     setFolds: keys => setFolds(keys),
-    tableWidths: k => { if (!S.cur) return null; try { return (JSON.parse(localStorage.getItem(key('tblw')) || '{}')[S.cur.path] || {})[k] || null; } catch { return null; } },
+    tableWidths: k => { if (!S.cur) return null; try { return (JSON.parse(localStorage.getItem(key('tblw', S.cur.path)) || '{}')[S.cur.path] || {})[k] || null; } catch { return null; } },
     setTableWidths: (k, w) => {
-      if (!S.cur) return; let all = {}; try { all = JSON.parse(localStorage.getItem(key('tblw')) || '{}'); } catch {}
+      if (!S.cur) return; const all = readJSON(key('tblw', S.cur.path), {});
       (all[S.cur.path] ||= {})[k] = w; if (!Object.keys(w).length) delete all[S.cur.path][k];
-      localStorage.setItem(key('tblw'), JSON.stringify(all));
+      localStorage.setItem(key('tblw', S.cur.path), JSON.stringify(all));
     },
   });
 }
@@ -1220,7 +1339,7 @@ function updateToolbar() { $('#toolbar').hidden = !(S.cur && S.mode === 'live');
 function attachmentDirFor(notePath) {
   for (let d = dirname(notePath); ; d = dirname(d)) {
     for (const e of S.entries.values()) if (e.dir && dirname(e.path) === d && basename(e.path).toLowerCase() === 'attachments') return e.path;
-    if (!d) break;
+    if (d === rootOf(notePath)) break;   // the top of the folder the note is in
   }
   return join(dirname(notePath), 'Attachments');
 }
@@ -1241,8 +1360,8 @@ async function saveImage(file) {
     if (r.status === 409) continue;
     if (r.status === 404 || r.status === 403) { toast('Pasting images needs the latest Notes helper: close Notes, end pythonw.exe in Task Manager, then start Notes again.', 9000); return null; }
     if (!r.ok) { toast('Could not save the image: ' + await r.text(), 6000); return null; }
-    await refresh(true);
-    toast(`Saved ${name} to ${dir}`, 2500);
+    await refresh(true, [rootOf(dir)]);
+    toast(`Saved ${name} to ${show(dir)}`, 2500);
     return name;
   }
   return null;
@@ -1261,11 +1380,11 @@ function renderView(sub, keepScroll = true) {
   if (sub) scrollToHeading(sub);
 }
 /* ---------- collapsed headings, remembered per note (the editor and Reading view share them) ---------- */
-function getFolds() { if (!S.cur) return []; try { return JSON.parse(localStorage.getItem(key('folds')) || '{}')[S.cur.path] || []; } catch { return []; } }
+function getFolds() { if (!S.cur) return []; try { return JSON.parse(localStorage.getItem(key('folds', S.cur.path)) || '{}')[S.cur.path] || []; } catch { return []; } }
 function setFolds(keys) {
-  if (!S.cur) return; let all = {}; try { all = JSON.parse(localStorage.getItem(key('folds')) || '{}'); } catch {}
+  if (!S.cur) return; const all = readJSON(key('folds', S.cur.path), {});
   if (keys.length) all[S.cur.path] = keys; else delete all[S.cur.path];
-  localStorage.setItem(key('folds'), JSON.stringify(all));
+  localStorage.setItem(key('folds', S.cur.path), JSON.stringify(all));
 }
 const FOLD_SVG = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function addReadingFolds(md) {
@@ -1371,7 +1490,7 @@ function runSearch() {
   const terms = qs.split(/\s+/);
   const res = [];
   for (const f of S.files.values()) {
-    const text = S.contents.get(f.path) || ''; const lt = text.toLowerCase(); const ln = f.path.toLowerCase();
+    const text = S.contents.get(f.path) || ''; const lt = text.toLowerCase(); const ln = show(f.path).toLowerCase();
     if (!terms.every(t => lt.includes(t) || ln.includes(t))) continue;
     const nameHit = terms.every(t => f.name.toLowerCase().includes(t));
     const snips = []; let count = 0, idx = lt.indexOf(terms[0]);
@@ -1381,7 +1500,7 @@ function runSearch() {
   res.sort((a, b) => (b.nameHit - a.nameHit) || (b.count - a.count));
   const hl = s => { let h = esc(s); for (const t of terms) h = h.replace(new RegExp(esc(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`); return h; };
   out.innerHTML = `<div class="search-meta">${res.length} note${res.length === 1 ? '' : 's'}${S.indexed ? '' : ' (still indexing…)'}</div>` +
-    res.slice(0, 200).map(r => `<div class="search-result" data-path="${esc(r.f.path)}"><div class="sr-name">${hl(r.f.name)}</div><div class="sr-path">${esc(dirname(r.f.path))}</div>${r.snips.map((s, i) => `<div class="sr-snip">${r.lead[i] ? '…' : ''}${hl(s)}…</div>`).join('')}</div>`).join('');
+    res.slice(0, 200).map(r => `<div class="search-result" data-path="${esc(r.f.path)}"><div class="sr-name">${hl(r.f.name)}</div><div class="sr-path">${esc(show(dirname(r.f.path)))}</div>${r.snips.map((s, i) => `<div class="sr-snip">${r.lead[i] ? '…' : ''}${hl(s)}…</div>`).join('')}</div>`).join('');
 }
 function showSidePanel(which) {
   document.body.classList.remove('no-left'); localStorage.setItem('mdv.noLeft', '0');
@@ -1403,12 +1522,12 @@ function remapPath(from, to) {
   S.groups = ng; saveGroups();
   S.hidden = new Set([...S.hidden].map(m)); saveHidden();
   S.selectedDir = m(S.selectedDir);
-  S.sel = new Set([...S.sel].map(m));
+  S.sel = new Set([...S.sel].map(m)); S.extraDirs = new Set([...S.extraDirs].map(m));
   S.contents = new Map([...S.contents].map(([k, v]) => [m(k), v]));
   if (S.active) localStorage.setItem(key('last'), S.active);
 }
-async function afterPathChange() {
-  await refresh(true); renderTree(); updateCounts();
+async function afterPathChange(roots) {
+  await refresh(true, roots); renderTree(); updateCounts();
   if (S.cur && S.files.has(S.cur.path)) { setCrumbs(S.cur.path, S.files.get(S.cur.path).name); ED.refresh(); }
   else if (S.active && S.entries.has(S.active)) showFile(S.entries.get(S.active));
 }
@@ -1418,25 +1537,25 @@ async function createNote(dirPath, name, content = '') {
   if (S.entries.has(p)) return openNote(p);
   try {
     await api('POST', '/api/create', { path: p, content });
-    await refresh(true); renderTree();
+    await refresh(true, [rootOf(p)]); renderTree();
     S.contents.set(p, content);
     await openNote(p); setMode('live'); ED.goTo(ED.text().length); ED.focus();
   } catch (e) { toast('Could not create note: ' + e.message); }
 }
 async function newNote(dirPath) {
   const d = dirPath ?? (S.selectedDir || (S.active ? dirname(S.active) : ''));
-  const name = await askText(`New note in “${d || S.rootName}”`, 'Untitled');
+  const name = await askText(`New note in “${showDir(d)}”`, 'Untitled');
   if (name) await createNote(d, name);
 }
 async function newFolder(parent) {
   const d = parent ?? S.selectedDir ?? '';
-  const name = sanitizeName(await askText(`New folder in “${d || S.rootName}”`, 'New folder') || '');
+  const name = sanitizeName(await askText(`New folder in “${showDir(d)}”`, 'New folder') || '');
   if (!name) return;
   const p = join(d, name);
   try {
     await api('POST', '/api/create', { path: p, dir: true });
     S.extraDirs.add(p); S.expanded.add(p); expandTo(p + '/x'); S.selectedDir = p;
-    await refresh(true); renderTree();
+    await refresh(true, [rootOf(p)]); renderTree();
   } catch (e) { toast('Could not create folder: ' + e.message); }
 }
 // Each move or rename is one undo step (Ctrl+Z), however many files it moved. Deleting isn't undoable here: it goes to the Recycle Bin.
@@ -1448,7 +1567,7 @@ async function doMoves(pairs) {
     try { await api('POST', '/api/rename', { from, to }); remapPath(from, to); done.push([from, to]); }
     catch (e) { err = e; }
   }
-  if (done.length) await afterPathChange();
+  if (done.length) await afterPathChange(done.flat().map(rootOf));
   return { done, err, failed: pairs.length - done.length };
 }
 function moveError(r, label) {
@@ -1525,29 +1644,30 @@ function makeTitleEditable(el, getPath, onDone) {
 
 /* ---------- multi-select in the sidebar ---------- */
 const rowKey = row => row.dataset.path ?? row.dataset.dir;
-const visibleKeys = () => [...$('#tree').querySelectorAll('.tree-item:not(.hidden-row)')].map(rowKey);
+const visibleKeys = () => [...$('#tree').querySelectorAll('.tree-item:not(.hidden-row, .other-head)')].map(rowKey);
 function clearSel() { if (!S.sel.size) return; S.sel.clear(); renderTree(); }
 // the selection without anything inside a selected folder (that moves with the folder)
 function topLevel(paths) { const set = new Set(paths); return [...set].filter(p => { for (let d = dirname(p); d; d = dirname(d)) if (set.has(d)) return false; return true; }); }
 // what a sidebar action applies to: the selection if the item is part of it, otherwise just the item
 const targetsFor = path => S.sel.has(path) ? topLevel(S.sel) : [path];
 // what the keyboard shortcuts apply to: the selection, else the open file, else the selected folder
-const keyTargets = () => S.sel.size ? topLevel(S.sel) : S.active ? [S.active] : S.selectedDir ? [S.selectedDir] : [];
+const keyTargets = () => S.sel.size ? topLevel(S.sel) : S.active ? [S.active] : S.selectedDir && !isRootDir(S.selectedDir) ? [S.selectedDir] : [];
+const isRootDir = d => d === rootOf(d);   // the top of the main folder or of another one
 const plural = n => `${n} item${n === 1 ? '' : 's'}`;
 async function moveInto(paths, dir) {
   const pairs = topLevel(paths).filter(p => dirname(p) !== dir && dir !== p && !dir.startsWith(p + '/')).map(p => [p, join(dir, basename(p))]);
   if (!pairs.length) return;
   S.expanded.add(dir); saveExpanded();
   const n = await movePaths(pairs, 'move', pairs.length === 1 ? `move “${basename(pairs[0][0])}”` : `move of ${plural(pairs.length)}`);
-  if (n) toast(`Moved ${n === 1 ? '' : plural(n) + ' '}to ${dir || S.rootName}. Press Ctrl+Z to undo.`, 2500);
+  if (n) toast(`Moved ${n === 1 ? '' : plural(n) + ' '}to ${showDir(dir)}. Press Ctrl+Z to undo.`, 2500);
 }
 // Move to… : pick a folder from a filterable list
 function openMovePicker(paths) {
   paths = topLevel(paths); if (!paths.length) return toast('Select files or folders in the sidebar first', 2000);
-  const dirs = ['', ...[...S.entries.values()].filter(e => e.dir).map(e => e.path), ...S.extraDirs]
-    .filter((d, i, a) => a.indexOf(d) === i && (S.showAttach || !inAttachments(d)))
+  const dirs = [...new Set(['', ...S.others.map(o => o.id), ...[...S.entries.values()].filter(e => e.dir).map(e => e.path), ...S.extraDirs])]
+    .filter(d => (S.showAttach || !inAttachments(d)))
     .filter(d => paths.every(p => d !== p && !d.startsWith(p + '/')))
-    .sort((a, b) => collator.compare(a, b));
+    .sort((a, b) => !!rootOf(a) - !!rootOf(b) || collator.compare(show(a), show(b)));
   modal = { mode: 'move', sel: 0, items: [], dirs, paths };
   openModalBase({ title: esc(`Move ${paths.length === 1 ? '“' + basename(paths[0]) + '”' : plural(paths.length)} to…`), placeholder: 'Type to find a folder…',
     hint: '<span class="kbd">↑↓</span> navigate &nbsp; <span class="kbd">↵</span> move here &nbsp; <span class="kbd">esc</span> cancel' });
@@ -1555,12 +1675,12 @@ function openMovePicker(paths) {
 }
 function updateMovePicker() {
   const terms = $('#modal-input').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  modal.items = modal.dirs.filter(d => terms.every(t => (d || S.rootName).toLowerCase().includes(t))).slice(0, 80); modal.sel = 0;
+  modal.items = modal.dirs.filter(d => terms.every(t => showDir(d).toLowerCase().includes(t))).slice(0, 80); modal.sel = 0;
   drawMovePicker();
 }
 function drawMovePicker() {
   const list = $('#modal-list');
-  list.innerHTML = modal.items.length ? modal.items.map((d, i) => `<div class="m-item${i === modal.sel ? ' sel' : ''}" data-i="${i}"><div>${esc(d ? basename(d) : S.rootName)}</div><div class="m-path">${esc(d ? dirname(d) || S.rootName : 'Top-level folder')}</div></div>`).join('') : '<div class="m-item">No matching folder</div>';
+  list.innerHTML = modal.items.length ? modal.items.map((d, i) => `<div class="m-item${i === modal.sel ? ' sel' : ''}" data-i="${i}"><div>${esc(basename(showDir(d)))}</div><div class="m-path">${esc(isRootDir(d) ? 'Top-level folder' : showDir(dirname(d)))}</div></div>`).join('') : '<div class="m-item">No matching folder</div>';
   list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
 async function movePickerSubmit() {
@@ -1581,7 +1701,7 @@ async function deleteMany(paths) {
     forgetInGroups(path);
   }
   saveGroups(); S.sel.clear();
-  await refresh(true); renderTree();
+  await refresh(true, paths.map(rootOf)); renderTree();
   toast(failed ? `${failed} item${failed === 1 ? '' : 's'} couldn't be deleted` : `Moved ${plural(paths.length)} to the Recycle Bin`, 3000);
 }
 function selectionMenu(path) {
@@ -1609,7 +1729,7 @@ async function deletePath(path) {
   catch (e) { toast('Could not delete: ' + e.message, 5000); return; }
   if (S.active && (S.active === path || S.active.startsWith(path + '/'))) { S.active = null; showEmpty(); }
   forgetInGroups(path); saveGroups();
-  await refresh(true); renderTree(); toast('Moved to the Recycle Bin');
+  await refresh(true, [rootOf(path)]); renderTree(); toast('Moved to the Recycle Bin');
 }
 function copyPath(path) { navigator.clipboard.writeText(absPath(path)).then(() => toast('Path copied'), () => toast(absPath(path), 6000)); }
 
@@ -1645,7 +1765,7 @@ function updateSwitcher() {
   if (terms.length) {
     items = [];
     for (const f of S.files.values()) {
-      const n = f.name.toLowerCase(), p = f.path.toLowerCase();
+      const n = f.name.toLowerCase(), p = show(f.path).toLowerCase();
       if (!terms.every(t => p.includes(t))) continue;
       items.push({ f, s: (n === qs ? 100 : 0) + (n.startsWith(terms[0]) ? 50 : 0) + terms.filter(t => n.includes(t)).length * 10 - p.length / 200 });
     }
@@ -1660,7 +1780,7 @@ function updateSwitcher() {
 function drawSwitcher(qs) {
   const list = $('#modal-list');
   if (!modal.items.length) { list.innerHTML = qs ? `<div class="m-item sel">Create “${esc(qs)}”</div>` : ''; return; }
-  list.innerHTML = modal.items.map((f, i) => `<div class="m-item${i === modal.sel ? ' sel' : ''}" data-i="${i}"><div>${esc(f.name)}</div><div class="m-path">${esc(dirname(f.path) || '/')}</div></div>`).join('');
+  list.innerHTML = modal.items.map((f, i) => `<div class="m-item${i === modal.sel ? ' sel' : ''}" data-i="${i}"><div>${esc(f.name)}</div><div class="m-path">${esc(show(dirname(f.path)) || '/')}</div></div>`).join('');
   list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
 async function switcherSubmit(create) {
@@ -1718,6 +1838,23 @@ function folderMenu(path) {
   ];
 }
 
+function otherMenu(id) {
+  const o = otherOf(id); if (!o) return [];
+  return [
+    { label: 'Show Markdown files only', checked: !o.all, action: () => o.all && setOtherAll(id, false) },
+    { label: 'Show all file types', checked: o.all, action: () => !o.all && setOtherAll(id, true) },
+    '-',
+    { label: 'New note', action: () => newNote(id) },
+    { label: 'New folder', action: () => newFolder(id) },
+    { label: 'New group inside…', action: () => newGroup(id) },
+    '-',
+    { label: 'Open in File Explorer', action: () => reveal(id) },
+    { label: 'Copy path', action: () => copyPath(id) },
+    '-',
+    { label: 'Remove from sidebar (keeps its files)', action: () => removeOther(id) },
+  ];
+}
+
 /* ---------- history ---------- */
 function goBack() { while (S.hpos > 0) { const p = S.history[--S.hpos]; if (S.entries.has(p)) return openPath(p, { push: false }); } }
 function goFwd() { while (S.hpos < S.history.length - 1) { const p = S.history[++S.hpos]; if (S.entries.has(p)) return openPath(p, { push: false }); } }
@@ -1742,6 +1879,8 @@ let dragPath = null, dragPaths = [], dragGroup = null, dropSig = null, hoverTime
 function clearDrop() { document.querySelectorAll('.drop-target, .drop-before, .drop-after').forEach(el => el.classList.remove('drop-target', 'drop-before', 'drop-after')); $('#tree').classList.remove('drop-root'); clearTimeout(hoverTimer); dropSig = null; }
 function dropTargetFor(el) {
   const row = el.closest('.tree-item');
+  const sec = !row && el.closest('.other-root');   // an empty part of another folder's section
+  if (sec) return { dir: sec.dataset.root, row: sec.firstElementChild };
   if (!row) return { dir: '', row: null };
   if (row.dataset.dir != null) return { dir: row.dataset.dir, row };
   const d = dirname(row.dataset.path);
@@ -1796,7 +1935,7 @@ function init() {
   const set = (id, icon) => $(id).innerHTML = ICONS[icon];
   set('#btn-left', 'left');
   set('#tab-files', 'files'); set('#tab-search', 'search');
-  set('#btn-settings', 'gear');
+  set('#btn-settings', 'gear'); set('#btn-add-other', 'newFolder');
   set('#btn-back', 'back'); set('#btn-fwd', 'fwd'); set('#btn-right', 'right');
   document.body.classList.toggle('paper', S.theme === 'paper');
   setupMarked();
@@ -1811,6 +1950,7 @@ function init() {
   $('#btn-left').onclick = toggleLeft;
   $('#btn-open').onclick = changeFolder;
   $('#vault-name').onclick = changeFolder;
+  $('#btn-add-other').onclick = addOther;
   $('#tab-files').onclick = () => showSidePanel('files');
   $('#tab-search').onclick = () => showSidePanel('search');
   $('#btn-settings').onclick = e => {
@@ -1819,7 +1959,7 @@ function init() {
       { label: 'Colours: Light page (Word style)', checked: S.theme === 'paper', action: () => setTheme('paper') },
       { label: 'Colours: Dark', checked: S.theme === 'dark', action: () => setTheme('dark') },
       '-',
-      { label: 'Show all file types', checked: S.showAll, action: () => { S.showAll = !S.showAll; localStorage.setItem('mdv.showAll', S.showAll ? '1' : '0'); renderTree(); } },
+      { label: 'Show all file types' + (S.others.length ? ' in the main folder' : ''), checked: S.showAll, action: () => { S.showAll = !S.showAll; localStorage.setItem('mdv.showAll', S.showAll ? '1' : '0'); renderTree(); } },
       { label: 'Show Attachments folders', checked: S.showAttach, action: () => { S.showAttach = !S.showAttach; localStorage.setItem('mdv.showAttach', S.showAttach ? '1' : '0'); renderTree(); } },
       { label: 'Source mode (show raw Markdown while editing)', checked: S.source, action: () => { S.source = !S.source; localStorage.setItem('mdv.source', S.source ? '1' : '0'); ED.setLive(!S.source); } },
       '-',
@@ -1829,10 +1969,11 @@ function init() {
       { label: 'Expand all headings in this note', action: () => { if (!S.cur) return; ED.foldAll(false); setFolds([]); if (S.mode === 'read') renderView(); } },
       '-',
       { label: 'Collapse all folders', action: () => { S.expanded.clear(); saveExpanded(); renderTree(); } },
-      { label: 'Rescan folder', action: async () => { await refresh(false); toast('Folder rescanned', 1500); } },
+      { label: S.others.length ? 'Rescan folders' : 'Rescan folder', action: async () => { await refresh(false); toast('Rescanned', 1500); } },
       '-',
-      { label: 'Change folder…', action: changeFolder },
-      { label: 'Open folder in File Explorer', action: () => reveal('') },
+      { label: 'Change main folder…', action: changeFolder },
+      { label: 'Add another folder…', action: addOther },
+      { label: 'Open main folder in File Explorer', action: () => reveal('') },
     ]);
   };
   $('#btn-back').onclick = goBack; $('#btn-fwd').onclick = goFwd;
@@ -1850,7 +1991,9 @@ function init() {
     if (gh) { const g = findGroup(gh.dataset.parent, gh.dataset.gid); if (g) { g.collapsed = !g.collapsed; saveGroups(); renderTree(); } return; }
     const row = e.target.closest('.tree-item'); if (!row) { if (!e.ctrlKey && !e.shiftKey) clearSel(); return; }
     tree.focus({ preventScroll: true });
-    const k = rowKey(row);
+    const k = rowKey(row), top = row.classList.contains('other-head');
+    if (e.target.closest('.other-mode')) return setOtherAll(k, !otherOf(k).all);
+    if (top && (e.ctrlKey || e.metaKey || e.shiftKey)) return;   // another folder itself can't be selected, moved or deleted
     if (e.ctrlKey || e.metaKey) {   // Ctrl+click: add to or remove from the selection
       if (!S.sel.size && S.active && S.active !== k && S.entries.has(S.active)) S.sel.add(S.active);   // start from the open file
       if (S.sel.has(k)) S.sel.delete(k); else S.sel.add(k);
@@ -1881,7 +2024,8 @@ function init() {
     if (e.target.closest('.hidden-head')) return;
     const gh = e.target.closest('.tree-group');
     if (gh) return showMenu(e.clientX, e.clientY, groupMenu(gh.dataset.parent, gh.dataset.gid));
-    const row = e.target.closest('.tree-item');
+    const row = e.target.closest('.tree-item'), sec = e.target.closest('.other-root');
+    if (sec && (!row || row.classList.contains('other-head'))) return showMenu(e.clientX, e.clientY, otherMenu(sec.dataset.root));
     if (row && S.sel.size > 1 && S.sel.has(rowKey(row))) showMenu(e.clientX, e.clientY, selectionMenu(rowKey(row)));
     else if (row && row.dataset.dir != null) showMenu(e.clientX, e.clientY, folderMenu(row.dataset.dir));
     else if (row) showMenu(e.clientX, e.clientY, fileMenu(row.dataset.path));
@@ -1946,6 +2090,7 @@ function init() {
     const a = e.target.closest('a'); if (!a) return;
     if (a.classList.contains('internal-link')) { e.preventDefault(); followLink(a); }
     else if ((a.getAttribute('href') || '').startsWith('#')) { e.preventDefault(); scrollToHeading(safeDecode(a.getAttribute('href').slice(1))); }
+    else if (!/^[a-z][a-z0-9+.-]*:/i.test(a.getAttribute('href') || '')) { e.preventDefault(); toast(notFoundMsg(safeDecode(a.getAttribute('href') || ''), S.cur?.path), 5000); }   // a link to a file that isn't listed
   });
   $('#view').addEventListener('change', e => { if (e.target.matches('input[type=checkbox][data-idx]')) toggleTask(+e.target.dataset.idx); });
   $('#fileview').addEventListener('click', e => {
@@ -2010,7 +2155,7 @@ function init() {
 
   // pick up changes made in File Explorer, OneDrive or Obsidian when the window regains focus
   window.addEventListener('focus', async () => {
-    await refresh(true);
+    if (!S.scans) await refresh(true);   // (a scan of a big folder may still be running)
     const c = S.cur; if (!c || isDirty() || S.active !== c.path) return;
     const e = S.entries.get(c.path); if (!e || e.mtime === c.mtime) return;
     try {

@@ -20,7 +20,7 @@ Having everything in one folder is also better for working with AI. When I give 
 Run **`Notes Setup 1.0.0.exe`**, which `desktop/dist` builds. It installs Notes for your Windows account only, with no admin rights needed. It adds Notes to the Start menu and the desktop and opens it.
 - Windows may say *"Windows protected your PC"*, because the installer isn't signed by a publisher. Click **More info**, then **Run anyway**.
 - The app runs on its own. It doesn't need Python, Edge or `Notes.cmd`, and it works offline, maths included.
-- It opens your OneDrive folder first. To pick another folder, click the folder name at the bottom left. The choice is saved in `%APPDATA%\Notes\config.json`.
+- It opens your OneDrive folder first. To pick another main folder, click the folder name at the bottom left. The choice is saved in `%APPDATA%\Notes\config.json`.
 - Ctrl+plus, Ctrl+minus and Ctrl+0 zoom. Right-click text for cut, copy, paste and spelling suggestions.
 - To uninstall, go to Settings, then Apps, then Notes. Your notes are never touched.
 - To update, run a newer installer; it replaces the old version.
@@ -79,8 +79,13 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
   - Dragging an item from another folder onto a group moves the file into that folder too.
   - Groups follow items when you rename or move them in the app. Ctrl+Z undoes group changes too. Groups are saved for each notes folder on this computer. Notes you pinned in an earlier version are now in a group called *Pinned*.
 - **Colours**: by default a note is shown like a Word document, black text on white, with the sidebars in dark grey. To switch to the all-dark look, use *Colours: Dark* in the gear menu.
+- **Other folders**: click the folder button next to the gear to show another folder, such as a code repo, below the main one. Add as many as you like. A thin line separates each one.
+  - They work like the main folder: open, edit, preview, rename, group, hide, search and drag files, also between folders on the same drive.
+  - The **MD / All** button next to a folder's name switches between Markdown files only and all file types. A new folder starts with Markdown only, which also loads faster in a big repo. Each folder remembers its own setting.
+  - Click the folder's name to fold it. Right-click it for more options, including *Remove from sidebar*, which leaves its files alone.
+  - Links in a note only look for files in the folder that note is in. Other folders stay when you change the main folder.
 - **Attachments folders are hidden** in the sidebar. Turn on *Show Attachments folders* in the gear menu to see them.
-- The **gear** at the bottom has *Show all file types* (turn it off to see notes only), the sort order, *Collapse all folders* and *Rescan folder*.
+- The **gear** at the bottom has *Show all file types* (turn it off to see notes only; this is for the main folder), the sort order, *Collapse all folders* and *Rescan folder*.
 
 ## Shortcuts
 | Keys | Action |
@@ -106,7 +111,7 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - Changes made in File Explorer, OneDrive or Obsidian show up when you switch back to the window. Before saving over a change made elsewhere, the app asks first.
 
 ## Safety
-The helper only listens on this PC (127.0.0.1). Each request has to carry a random code that changes every time the helper starts, and only the app's own page knows it, so other websites can't use the helper. It also refuses any path outside the chosen folder.
+The helper only listens on this PC (127.0.0.1). Each request has to carry a random code that changes every time the helper starts, and only the app's own page knows it, so other websites can't use the helper. It also refuses any path outside the folders you chose.
 
 ## For tinkering
 The editor is built with CodeMirror 6. Its source is `editor-src/editor.js`. After changing it, run `npm install` and then `npm run build` in `editor-src` to rebuild `lib/editor.js`. The app itself only needs `lib/editor.js`; `editor-src` is only needed to change the editor.
