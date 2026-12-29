@@ -17,7 +17,7 @@ Having everything in one folder is also better for working with AI. When I give 
 - To run the browser version instead: [Python 3](https://www.python.org) and Microsoft Edge.
 
 ## Install it (desktop app)
-**[Download the latest installer](https://github.com/ding-andrew07/md_viewer/releases/latest)** (the `.exe` file under *Assets*) and run it. It installs Notes for your Windows account only, with no admin rights needed. It adds Notes to the Start menu and the desktop and opens it.
+**[Download the latest installer](https://github.com/ding-andrew07/md-viewer/releases/latest)** (the `.exe` file under *Assets*) and run it. It installs Notes for your Windows account only, with no admin rights needed. It adds Notes to the Start menu and the desktop and opens it.
 - Windows may say *"Windows protected your PC"*, because the installer isn't signed by a publisher. Click **More info**, then **Run anyway**.
 - The app runs on its own. It doesn't need Python, Edge or `Notes.cmd`, and it works offline, maths included.
 - It opens your OneDrive folder first. To pick another main folder, click the folder name at the bottom left. The choice is saved in `%APPDATA%\Notes\config.json`.
