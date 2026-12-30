@@ -2,11 +2,11 @@
 // Markdown is rendered in place; the line(s) holding the cursor show their raw syntax so you can edit them.
 // Build with `npm run build` -> ../lib/editor.js (exposes window.MdEditor.createEditor).
 import { EditorState, EditorSelection, StateField, StateEffect, Compartment, Prec } from '@codemirror/state';
-import { EditorView, Decoration, WidgetType, keymap, drawSelection, dropCursor } from '@codemirror/view';
+import { EditorView, Decoration, WidgetType, keymap, drawSelection, dropCursor, runScopeHandlers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentUnit, codeFolding, foldService, foldEffect, unfoldEffect, foldedRanges, foldKeymap } from '@codemirror/language';
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { search, searchKeymap } from '@codemirror/search';
+import { markdown, markdownLanguage, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
+import { search, searchKeymap, SearchQuery, setSearchQuery, getSearchQuery, findNext, findPrevious, replaceNext, replaceAll, closeSearchPanel } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
 
 let H = {}; // hooks supplied by the page (rendering, link resolution, navigation)
@@ -203,8 +203,11 @@ function leaveTable(wrap, view, before) {
   let from; try { from = view.posAtDOM(wrap); } catch { return; }
   const doc = view.state.doc; const end = from + wrap._src.length;
   if (before) view.dispatch({ selection: { anchor: Math.max(0, from - 1) }, scrollIntoView: true });
-  else if (end >= doc.length) view.dispatch({ changes: { from: end, insert: '\n' }, selection: { anchor: end + 1 }, scrollIntoView: true });
-  else view.dispatch({ selection: { anchor: end + 1 }, scrollIntoView: true });
+  else { // to the text below. A line right under a table would be one of its rows, so leave a blank line in between
+    const next = end < doc.length ? doc.lineAt(end + 1) : null, blank = next && !next.text.trim();
+    if (!next || (blank && next.to === doc.length)) view.dispatch({ changes: { from: end, insert: next ? '\n' : '\n\n' }, selection: { anchor: end + 2 }, scrollIntoView: true });
+    else view.dispatch({ selection: { anchor: blank ? next.to + 1 : next.from }, scrollIntoView: true });
+  }
   view.focus();
 }
 function changeTable(wrap, view, fn, focus) {
@@ -515,6 +518,9 @@ function buildDecorations(state) {
     const line = doc.lineAt(from); if (/^#{1,6}\s/.test(line.text) && from === line.from) continue;
     mark(from, to, 'cm-tag');
   }
+  // the blank line between two paragraphs is drawn as a small gap
+  const cur = state.field(focusField, false) && state.selection.main.empty ? doc.lineAt(state.selection.main.head).number : 0;
+  for (const run of lineInfo(state).runs) for (let n = run.a; n <= run.b; n++) if (isGapIn(run, n, cur)) lineDeco(doc.line(n).from, 'cm-gap');
   return Decoration.set(decos, true);
 }
 
@@ -732,6 +738,61 @@ const imageInput = EditorView.domEventHandlers({
   },
 });
 
+/* ---------------- find and replace (Ctrl+F) ---------------- */
+const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const MAX_MATCHES = 5000;
+let showReplace = false;
+function findBox(view) {
+  const dom = el('div', 'find-box', `
+    <button class="fb-btn fb-more" title="Replace">${icon('m9 18 6-6-6-6')}</button>
+    <div class="fb-field"><input class="fb-find" main-field="true" placeholder="Find in this note" aria-label="Find" spellcheck="false" autocomplete="off"><span class="fb-count"></span></div>
+    <button class="fb-btn fb-case" title="Match case">Aa</button>
+    <button class="fb-btn fb-prev" title="Previous match (Shift+Enter)">${icon('m6 15 6-6 6 6')}</button>
+    <button class="fb-btn fb-next" title="Next match (Enter)">${icon('m6 9 6 6 6-6')}</button>
+    <button class="fb-btn fb-close" title="Close (Esc)">${icon('M6 6l12 12M18 6 6 18')}</button>
+    <div class="fb-replace"><div class="fb-field"><input class="fb-with" placeholder="Replace with" aria-label="Replace with" spellcheck="false" autocomplete="off"></div>
+      <button class="fb-text fb-one">Replace</button><button class="fb-text fb-all">Replace all</button></div>`);
+  const $ = c => dom.querySelector('.' + c), find = $('fb-find'), replace = $('fb-with');
+  let query = getSearchQuery(view.state), found = null; // found: the matches in this version of the note
+  const matches = state => {
+    if (found && found.doc === state.doc && found.query.eq(query)) return found.list;
+    const list = [];
+    if (query.valid) for (const c = query.getCursor(state); list.length < MAX_MATCHES;) { const m = c.next(); if (m.done) break; list.push(m.value); }
+    found = { doc: state.doc, query, list }; return list;
+  };
+  const draw = state => {
+    const list = matches(state), { from, to } = state.selection.main, i = list.findIndex(m => m.from === from && m.to === to);
+    const total = list.length === MAX_MATCHES ? MAX_MATCHES + '+' : list.length;
+    $('fb-count').textContent = !query.search ? '' : !list.length ? 'No matches' : i < 0 ? `${total} found` : `${i + 1} of ${total}`;
+    dom.classList.toggle('none', !!query.search && !list.length);
+    for (const c of ['fb-prev', 'fb-next', 'fb-one', 'fb-all']) $(c).disabled = !list.length;
+    $('fb-case').classList.toggle('on', query.caseSensitive);
+    dom.classList.toggle('replacing', showReplace); $('fb-more').title = showReplace ? 'Hide replace' : 'Replace';
+  };
+  const change = (caseSensitive = query.caseSensitive) => {
+    const q = new SearchQuery({ search: find.value, replace: replace.value, caseSensitive, literal: true }); if (q.eq(query)) return;
+    const moved = q.search !== query.search || q.caseSensitive !== query.caseSensitive; query = q;
+    // go to the first match from here while you type
+    const list = matches(view.state), at = view.state.selection.main.from, m = moved && (list.find(m => m.from >= at) || list[0]);
+    view.dispatch({ effects: [setSearchQuery.of(q), ...(m ? [EditorView.scrollIntoView(m.from, { y: 'nearest', yMargin: 100 })] : [])], selection: m ? { anchor: m.from, head: m.to } : undefined, userEvent: 'select.search' });
+  };
+  dom.addEventListener('input', () => change());
+  dom.addEventListener('keydown', e => {
+    if (runScopeHandlers(view, e, 'search-panel')) return e.preventDefault(); // Esc, F3, Ctrl+G
+    if (e.key !== 'Enter' || !e.target.matches('input')) return;
+    e.preventDefault(); if (e.target === replace) replaceNext(view); else (e.shiftKey ? findPrevious : findNext)(view);
+  });
+  dom.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); }); // keep typing in the field
+  const click = { 'fb-more': () => { showReplace = !showReplace; draw(view.state); (showReplace ? replace : find).focus(); }, 'fb-case': () => change(!query.caseSensitive),
+    'fb-prev': () => findPrevious(view), 'fb-next': () => findNext(view), 'fb-one': () => replaceNext(view), 'fb-all': () => replaceAll(view), 'fb-close': () => closeSearchPanel(view) };
+  for (const [c, run] of Object.entries(click)) $(c).addEventListener('click', run);
+  find.value = query.search; replace.value = query.replace; draw(view.state);
+  return { dom, top: true, mount() { find.select(); }, update(u) {
+    for (const tr of u.transactions) for (const e of tr.effects) if (e.is(setSearchQuery) && !e.value.eq(query)) { query = e.value; find.value = query.search; replace.value = query.replace; }
+    if (u.docChanged || u.selectionSet || u.transactions.some(tr => tr.effects.some(e => e.is(setSearchQuery)))) draw(u.state);
+  } };
+}
+
 /* ---------------- looks ---------------- */
 const highlight = HighlightStyle.define([
   { tag: t.heading, fontWeight: '650', color: 'var(--heading)' },
@@ -756,10 +817,119 @@ const theme = EditorView.theme({
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)', borderLeftWidth: '1.5px' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'rgba(138,92,245,.35)' },
   '.cm-panels': { backgroundColor: 'var(--bg2)', color: 'var(--text)', borderColor: 'var(--border)' },
-  '.cm-panels input, .cm-panels button': { color: 'var(--text)', backgroundColor: 'var(--bg3)', border: '1px solid #444', borderRadius: '4px' },
+  '.cm-panels-top': { position: 'absolute', top: '10px', right: '22px', left: 'auto', maxWidth: 'calc(100% - 32px)', backgroundColor: 'transparent', border: 'none' }, // the find box floats over the note
+  '.cm-panels-bottom input, .cm-panels-bottom button': { color: 'var(--text)', backgroundColor: 'var(--bg3)', border: '1px solid #444', borderRadius: '4px' },
   '.cm-searchMatch': { backgroundColor: 'rgba(255,208,0,.3)' },
   '.cm-searchMatch-selected': { backgroundColor: 'rgba(255,208,0,.6)' },
 }, { dark: true });
+
+/* ---------------- paragraphs (like Word) ----------------
+   Markdown separates paragraphs with a blank line. Enter adds that line, it's drawn as a small gap (see buildDecorations),
+   and the cursor skips it, so it acts as space between paragraphs and not as a line. Shift+Enter is a line break within the
+   paragraph. With several blank lines in a row, every other one is a gap: the rest are empty paragraphs.
+   Source mode shows the lines as they are and has none of this. */
+const BLANK = /^[ \t]*$/, CODE = 1, TABLE = 2;
+const infoCache = new WeakMap();
+function lineInfo(state) { // kind[n]: what a line is part of, if it isn't normal text; runs: the blank lines a..b in a row
+  let info = infoCache.get(state); if (info) return info;
+  const doc = state.doc, text = doc.toString(), kind = new Uint8Array(doc.lines + 2), runs = [];
+  const set = (from, to, k) => { for (let n = doc.lineAt(from).number, b = doc.lineAt(to).number; n <= b; n++) kind[n] = k; };
+  (ensureSyntaxTree(state, doc.length, 200) || syntaxTree(state)).iterate({ enter: n => {
+    if (/^(FencedCode|CodeBlock|HTMLBlock|CommentBlock|HorizontalRule)$/.test(n.name)) { set(n.from, n.to, CODE); return false; }
+    if (n.name === 'Table') { set(n.from, n.to, TABLE); return false; }
+  } });
+  for (const m of text.matchAll(/^[ \t]*\$\$[\s\S]+?\$\$[ \t]*$/gm)) if (!kind[doc.lineAt(m.index).number]) set(m.index, m.index + m[0].length, CODE);
+  const fm = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?=\n|$)/.exec(text); if (fm) set(0, fm[0].length, CODE);
+  let n = 0;
+  for (const l of doc.iterLines()) if (n++, !kind[n] && BLANK.test(l)) { const last = runs[runs.length - 1]; if (last && last.b === n - 1) last.b = n; else runs.push({ a: n, b: n }); }
+  info = { kind, runs }; infoCache.set(state, info); return info;
+}
+// counted from the text above, or from the cursor if it's on one of these lines, because the line you're on is never a gap
+const isGapIn = (run, n, cur = 0) => cur >= run.a && cur <= run.b ? (n - cur) % 2 !== 0 : (n - run.a) % 2 === (run.a === 1 ? 1 : 0);
+const isGap = (state, n) => { const run = lineInfo(state).runs.find(r => n >= r.a && n <= r.b); return !!run && isGapIn(run, n); };
+const paragraphMode = state => state.selection.ranges.length === 1 && !!state.field(livePreviewField, false);
+const hasPrefix = text => !!LINE_PREFIX.exec(text)[0].trim();
+const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+
+function enter(view) {
+  const { state } = view, doc = state.doc, sel = state.selection.main; if (!paragraphMode(state)) return false;
+  const line = doc.lineAt(sel.from), last = doc.lineAt(sel.to), info = lineInfo(state);
+  if (info.kind[line.number] || info.kind[last.number]) return false;
+  const isHeading = l => headingList(state).some(h => l.from >= h.from && l.from <= h.end), heading = isHeading(line), blank = BLANK.test(line.text);
+  const under = n => n < view.state.doc.lines && !BLANK.test(view.state.doc.line(n + 1).text); // text right below: keep it apart from the new paragraph
+  if (!heading && !blank) { // in a list or quote: the next item
+    if (!sel.empty && hasPrefix(line.text)) return false;
+    if (sel.empty && continueMarkup(view)) {
+      const l = view.state.doc.lineAt(view.state.selection.main.head); // that ended the list: start a paragraph
+      if (l.text === '' && l.number > 1 && !BLANK.test(view.state.doc.line(l.number - 1).text))
+        view.dispatch({ changes: { from: l.from, insert: under(l.number) ? '\n\n' : '\n' }, selection: { anchor: l.from + 1 }, scrollIntoView: true, userEvent: 'input' });
+      return true;
+    }
+  }
+  const before = doc.sliceString(line.from, sel.from).trim(), rest = doc.sliceString(sel.to, last.to), prev = line.number > 1 ? doc.line(line.number - 1) : null;
+  const from = before ? sel.from : line.from, to = sel.to + rest.length - rest.trimStart().length;
+  let count = 2;
+  if (heading && before) count = 1; // headings have their own spacing
+  else if (blank) count = isGap(state, line.number) ? 1 : 2;
+  else if (!before && rest.trim() && prev && !BLANK.test(prev.text) && !info.kind[prev.number] && !isHeading(prev)) count = 1; // a line break becomes a new paragraph
+  view.dispatch({ changes: { from, to, insert: '\n'.repeat(count + (!rest.trim() && under(last.number) ? 1 : 0)) }, selection: { anchor: from + count }, scrollIntoView: true, userEvent: 'input' });
+  return true;
+}
+// Backspace at the start of a paragraph, or Delete at the end of one, joins it to its neighbour
+function joinParagraphs(forward) {
+  return ({ state, dispatch }) => {
+    const { doc, selection: { main } } = state; if (!paragraphMode(state) || !main.empty) return false;
+    const line = doc.lineAt(main.head), step = forward ? 1 : -1, n = line.number;
+    if (main.head !== (forward ? line.to : line.from) || n + 2 * step < 1 || n + 2 * step > doc.lines || !isGap(state, n + step)) return false;
+    const other = doc.line(n + 2 * step), lower = forward ? other : line, { kind } = lineInfo(state);
+    if (!BLANK.test(line.text) && !BLANK.test(other.text)) {
+      if (kind[other.number] === TABLE) return true; // nothing can be joined to a table
+      if (kind[other.number] || kind[n] || hasPrefix(lower.text)) return false;
+    }
+    const from = Math.min(line.to, other.to), to = Math.max(line.from, other.from);
+    dispatch(state.update({ changes: { from, to }, selection: { anchor: from }, scrollIntoView: true, userEvent: forward ? 'delete.forward' : 'delete.backward' }));
+    return true;
+  };
+}
+// up and down step over a gap, keeping the column
+function overGap(forward, extend) {
+  return view => {
+    const { state } = view, { main } = state.selection; if (!paragraphMode(state) || (!main.empty && !extend)) return false;
+    const gapAt = r => isGap(state, state.doc.lineAt(r.head).number);
+    const over = view.moveVertically(EditorSelection.cursor(main.head, main.assoc, main.bidiLevel ?? undefined, main.goalColumn), forward); if (!gapAt(over)) return false;
+    const r = view.moveVertically(over, forward); if (r.head === over.head || gapAt(r)) return false;
+    view.dispatch({ selection: EditorSelection.create([extend ? EditorSelection.range(main.anchor, r.head, r.goalColumn) : r]), scrollIntoView: true, userEvent: 'select' });
+    return true;
+  };
+}
+const paragraphs = [
+  Prec.highest(keymap.of([
+    { key: 'Enter', run: enter },
+    { key: 'Backspace', run: joinParagraphs(false) }, { key: 'Mod-Backspace', run: joinParagraphs(false) },
+    { key: 'Delete', run: joinParagraphs(true) }, { key: 'Mod-Delete', run: joinParagraphs(true) },
+    { key: 'ArrowUp', run: overGap(false), shift: overGap(false, true) }, { key: 'ArrowDown', run: overGap(true), shift: overGap(true, true) },
+  ])),
+  // clicks and the other cursor keys: a cursor that lands on a gap goes to the text next to it
+  EditorState.transactionFilter.of(tr => {
+    const state = tr.startState, doc = state.doc; if (!tr.selection || tr.docChanged || !tr.isUserEvent('select') || !state.field(livePreviewField, false)) return tr;
+    const click = tr.isUserEvent('select.pointer'); let moved = false;
+    const ranges = tr.selection.ranges.map(r => {
+      const l = doc.lineAt(r.head); if ((click && !r.empty) || (r.from === 0 && r.to === doc.length) || !isGap(state, l.number)) return r;
+      const next = l.number < doc.lines ? doc.line(l.number + 1).from : null, prev = doc.line(l.number - 1).to, block = lineInfo(state).kind[l.number - 1];
+      if (next == null && block) return r; // the last line, below a table or code: the only place to go on typing
+      const head = next != null && (click ? block : r.head > state.selection.main.head) ? next : prev;
+      moved = true; return r.empty ? EditorSelection.cursor(head) : EditorSelection.range(r.anchor, head);
+    });
+    return moved ? [tr, { selection: EditorSelection.create(ranges, tr.selection.mainIndex) }] : tr;
+  }),
+  // typing on the line right under a table would add a row to it
+  EditorView.inputHandler.of((view, from, to, text) => {
+    const { state } = view, l = state.doc.lineAt(from);
+    if (from !== to || !paragraphMode(state) || !BLANK.test(l.text) || l.number < 2 || lineInfo(state).kind[l.number - 1] !== TABLE) return false;
+    view.dispatch({ changes: { from: l.from, to: l.to, insert: '\n' + text }, selection: { anchor: l.from + 1 + text.length }, scrollIntoView: true, userEvent: 'input.type' });
+    return true;
+  }),
+];
 
 /* ---------------- formatting commands (the toolbar and Ctrl+B / Ctrl+I) ---------------- */
 function toggleWrap(view, open, close = open) {
@@ -775,6 +945,99 @@ function toggleWrap(view, open, close = open) {
   }), { scrollIntoView: true, userEvent: 'input' });
   view.focus();
 }
+/* Bold, italic, strikethrough, highlight and code on selected text. As in Word: if all of it already has the format, it's
+   taken off just that text (the rest of a bold passage stays bold), otherwise all of it gets the format. Works out which
+   text should have the format afterwards, then puts the marks around that, never across a line, a link or another format. */
+const INLINE = { bold: '**', italic: '*', strike: '~~', highlight: '==', code: '`' };
+const NODE_KIND = { StrongEmphasis: 'bold', Emphasis: 'italic', Strikethrough: 'strike', InlineCode: 'code' };
+const LINE_PREFIX = /^\s*(?:(?:#{1,6}|[-*+](?:\s+\[[ xX]\])?|\d+[.)])\s+|>\s?|\[![\w-]+\][+-]?\s*)*/;
+const overlap = (x, y) => x.from < y.to && x.to > y.from;
+function inlineSpans(state) { // each { from, to } with its marks and { a, b } without
+  const text = state.doc.toString(), out = { spans: { bold: [], italic: [], strike: [], highlight: [], code: [] }, links: [], whole: [], tables: [], blocks: [] };
+  const fm = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?=\n|$)/.exec(text); if (fm) out.blocks.push({ from: 0, to: fm[0].length });
+  (ensureSyntaxTree(state, state.doc.length, 200) || syntaxTree(state)).iterate({ enter: n => {
+    const { name, from, to } = n, kind = NODE_KIND[name];
+    if (kind) { const f = n.node.firstChild, l = n.node.lastChild; if (f && l && f.to <= l.from) out.spans[kind].push({ from, to, a: f.to, b: l.from }); }
+    else if (name === 'Link') { const m = n.node.getChildren('LinkMark'); if (n.node.getChild('URL') && m.length > 1) out.links.push({ from, to, a: m[0].to, b: m[1].from }); }
+    else if (name === 'Image' || name === 'Autolink' || name === 'URL' || name === 'HTMLTag') out.whole.push({ from, to });
+    else if (name === 'Table') out.tables.push({ from, to });
+    else if (/^(FencedCode|CodeBlock|HTMLBlock|CommentBlock|HorizontalRule)$/.test(name)) out.blocks.push({ from, to });
+  } });
+  const find = (re, list, inner = 0) => { for (const m of text.matchAll(re)) { const x = { from: m.index, to: m.index + m[0].length }; if (![...out.blocks, ...out.spans.code].some(c => overlap(c, x))) list.push(inner ? { ...x, a: x.from + inner, b: x.to - inner } : x); } };
+  find(/\$\$[\s\S]+?\$\$/g, out.blocks);
+  find(/!?\[\[[^\]\n]+?\]\]/g, out.whole); find(/(?<![$\\])\$(?![\s$])[^$\n]+?(?<![\s\\])\$(?![\d$])/g, out.whole);
+  find(/==(?=\S)[^\n=]*?\S==/g, out.spans.highlight, 2);
+  return out;
+}
+function toggleInline(view, kind) {
+  const { state } = view, mark = INLINE[kind], doc = state.doc, info = inlineSpans(state), own = info.spans[kind];
+  let ranges = state.selection.ranges.filter(r => !r.empty);
+  if (!ranges.length) { // just the cursor: at the end of a formatted part, step out of it; inside one, change the word it's in
+    const at = state.selection.main.head, end = own.find(x => x.b === at), word = own.some(x => x.a <= at && x.b > at) && state.wordAt(at);
+    if (end && end.b > end.a) { view.dispatch({ selection: { anchor: end.to }, scrollIntoView: true }); view.focus(); return; }
+    if (!word) return toggleWrap(view, mark);
+    ranges = [word];
+  }
+  // several paragraphs inside one pair of marks (what earlier versions did, which isn't valid Markdown): take them off
+  for (const { from, to } of ranges) if (ranges.length === 1 && /\n\s*\n/.test(state.sliceDoc(from, to))) {
+    const free = p => !own.some(x => p >= x.from && p < x.to), n = mark.length;
+    for (const [a, b] of [[from - n, to], [from, to - n]]) if (n > 1 && a >= 0 && state.sliceDoc(a, a + n) === mark && state.sliceDoc(b, b + n) === mark && free(a) && free(b)) {
+      view.dispatch({ changes: [{ from: a, to: a + n }, { from: b, to: b + n }], scrollIntoView: true, userEvent: 'input' }); view.focus(); return;
+    }
+  }
+  // the selected text, line by line (cell by cell in a table), without list markers and such
+  const segs = [];
+  for (const r of ranges) for (let n = doc.lineAt(r.from).number; n <= doc.lineAt(r.to).number; n++) {
+    const l = doc.line(n); if (info.blocks.some(b => b.from <= l.to && b.to > l.from) || (!l.length)) continue;
+    const table = info.tables.find(t => t.from <= l.to && t.to >= l.from);
+    if (table && n === doc.lineAt(table.from).number + 1) continue;
+    let at = l.from + (table ? 0 : LINE_PREFIX.exec(l.text)[0].length);
+    for (const part of table ? l.text.split(/(?<!\\)\|/) : [l.text.slice(at - l.from)]) {
+      const from = Math.max(at, r.from), to = Math.min(at + part.length, r.to); at += part.length + 1;
+      if (from < to) segs.push({ from, to });
+    }
+  }
+  const whole = kind === 'code' ? [] : [...info.whole, ...info.spans.code];
+  for (const s of segs) for (const w of whole) if (overlap(s, w)) { s.from = Math.min(s.from, w.from); s.to = Math.max(s.to, w.to); }
+  const others = [...info.links, ...Object.entries(info.spans).filter(([k]) => k !== kind && k !== 'code').flatMap(([, v]) => v)];
+  const isMark = (list, p) => list.some(x => (p >= x.from && p < x.a) || (p >= x.b && p < x.to));
+  const blank = p => /\s/.test(doc.sliceString(p, p + 1)) || isMark(own, p);
+  const each = (s, fn) => { for (let p = s.from; p < s.to; p++) if (!blank(p) && !isMark(others, p)) fn(p); };
+  let some = false, all = true;
+  for (const s of segs) each(s, p => { some = true; if (!own.some(x => p >= x.a && p < x.b)) all = false; });
+  if (!some) { view.focus(); return; }
+
+  // the parts that should have the format afterwards
+  const gapOnly = (a, b) => { for (let p = a; p < b; p++) if (!blank(p) || doc.sliceString(p, p + 1) === '\n') return false; return true; };
+  const near = (x, s) => overlap(x, s) || (!all && (x.to <= s.from ? gapOnly(x.to, s.from) : gapOnly(s.to, x.from)));
+  const touched = own.filter(x => segs.some(s => near(x, s)));
+  let parts = touched.map(x => ({ from: x.a, to: x.b }));
+  if (all) for (const s of segs) parts = parts.flatMap(x => !overlap(x, s) ? [x] : [{ from: x.from, to: s.from }, { from: s.to, to: x.to }].filter(y => y.from < y.to));
+  else parts.push(...segs);
+  parts = parts.sort((x, y) => x.from - y.from).reduce((out, x) => {
+    const last = out[out.length - 1];
+    if (last && (x.from <= last.to || (!all && gapOnly(last.to, x.from)))) last.to = Math.max(last.to, x.to); else out.push({ ...x });
+    return out;
+  }, []);
+  // split a part where it would cross the edge of a link or another format, and leave out spaces at its ends
+  const split = ({ from, to }) => {
+    while (from < to && blank(from)) from++; while (to > from && blank(to - 1)) to--;
+    if (from >= to) return [];
+    const x = others.find(o => overlap(o, { from, to }) && !(from <= o.from && to >= o.to) && !(from >= o.a && to <= o.b));
+    return x ? [{ from, to: Math.min(to, x.from) }, { from: Math.max(from, x.a), to: Math.min(to, x.b) }, { from: Math.max(from, x.to), to }].flatMap(split) : [{ from, to }];
+  };
+  const changes = touched.flatMap(x => [{ from: x.from, to: x.a, at: x.a }, { from: x.b, to: x.to, at: x.b }]);
+  for (const x of parts.flatMap(split)) for (const [pos, open] of [[x.from, true], [x.to, false]]) {
+    const same = changes.findIndex(c => c.to > c.from && c.at === pos && (open ? c.to === pos : c.from === pos) && doc.sliceString(c.from, c.to) === mark);
+    if (same >= 0) changes.splice(same, 1); else changes.push({ from: pos, to: pos, insert: mark }); // (already there: leave it)
+  }
+  const set = state.changes(changes.map(({ from, to, insert }) => ({ from, to, insert })));
+  const selection = state.selection.ranges.some(r => !r.empty) ? EditorSelection.create(state.selection.ranges.map(r => {
+    const a = set.mapPos(r.from, 1), b = Math.max(a, set.mapPos(r.to, -1)); return r.anchor <= r.head ? EditorSelection.range(a, b) : EditorSelection.range(b, a);
+  }), state.selection.mainIndex) : undefined;
+  view.dispatch({ changes: set, selection, scrollIntoView: true, userEvent: 'input' });
+  view.focus();
+}
 const LINE_KINDS = {
   h1: [/^#\s/, '# '], h2: [/^##\s/, '## '], h3: [/^###\s/, '### '],
   ul: [/^[-*+]\s+(?!\[[ xX]\])/, '- '], ol: [/^\d+[.)]\s/, null], task: [/^[-*+]\s+\[[ xX]\]\s/, '- [ ] '], quote: [/^>\s?/, '> '],
@@ -784,9 +1047,17 @@ function setLineKind(view, kind) {
   const { state } = view; const [re, mark] = LINE_KINDS[kind];
   const lines = []; let last = -1;
   for (const r of state.selection.ranges) for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) if (n > last) { lines.push(state.doc.line(n)); last = n; }
-  const parts = lines.map(l => { const ind = /^[ \t]*/.exec(l.text)[0]; const rest = l.text.slice(ind.length); const p = (ANY_PREFIX.exec(rest) || [''])[0]; return { l, ind, rest, p }; });
+  // blank lines between paragraphs aren't list items or headings
+  const used = kind === 'quote' || !lines.some(l => l.text.trim()) ? lines : lines.filter(l => l.text.trim());
+  const parts = used.map(l => { const ind = /^[ \t]*/.exec(l.text)[0]; const rest = l.text.slice(ind.length); const p = (ANY_PREFIX.exec(rest) || [''])[0]; return { l, ind, rest, p }; });
   const allHave = parts.every(x => re.test(x.rest));
   const changes = parts.map((x, i) => ({ from: x.l.from + x.ind.length, to: x.l.from + x.ind.length + x.p.length, insert: allHave ? '' : (mark ?? `${i + 1}. `) }));
+  if (kind === 'ul' || kind === 'ol' || kind === 'task') { // list items sit together, paragraphs have a blank line between them
+    const first = used[0], last = used[used.length - 1], text = n => n >= 1 && n <= state.doc.lines && !BLANK.test(state.doc.line(n).text);
+    used.slice(1).forEach((l, i) => { const gap = l.number > used[i].number + 1; if (gap !== allHave) changes.push({ from: used[i].to, to: l.from, insert: allHave ? '\n\n' : '\n' }); });
+    if (allHave && text(first.number - 1)) changes.push({ from: first.from, insert: '\n' });
+    if (allHave && text(last.number + 1)) changes.push({ from: last.to, insert: '\n' });
+  }
   view.dispatch({ changes, scrollIntoView: true, userEvent: 'input' });
   view.focus();
 }
@@ -806,8 +1077,7 @@ function insertTable(view) {
   });
 }
 const FORMAT = {
-  bold: v => toggleWrap(v, '**'), italic: v => toggleWrap(v, '*'), strike: v => toggleWrap(v, '~~'), highlight: v => toggleWrap(v, '=='),
-  code: v => toggleWrap(v, '`'), link: v => toggleWrap(v, '[[', ']]'),
+  ...Object.fromEntries(Object.keys(INLINE).map(k => [k, v => toggleInline(v, k)])), link: v => toggleWrap(v, '[[', ']]'),
   h1: v => setLineKind(v, 'h1'), h2: v => setLineKind(v, 'h2'), h3: v => setLineKind(v, 'h3'),
   ul: v => setLineKind(v, 'ul'), ol: v => setLineKind(v, 'ol'), task: v => setLineKind(v, 'task'), quote: v => setLineKind(v, 'quote'),
   table: v => insertTable(v),
@@ -822,15 +1092,15 @@ export function createEditor(parent, hooks) {
     history(), drawSelection(), dropCursor(), EditorView.lineWrapping,
     indentUnit.of('\t'), EditorState.tabSize.of(4),
     markdown({ base: markdownLanguage, addKeymap: true }),
-    syntaxHighlighting(highlight), search({ top: true }),
+    syntaxHighlighting(highlight), search({ top: true, literal: true, createPanel: findBox, scrollToMatch: r => EditorView.scrollIntoView(r, { y: 'nearest', yMargin: 100 }) }),
     Prec.highest(keymap.of([
       { key: 'Alt-ArrowLeft', run: () => { H.back && H.back(); return true; } },
       { key: 'Alt-ArrowRight', run: () => { H.forward && H.forward(); return true; } },
-      { key: 'Mod-b', run: v => { toggleWrap(v, '**'); return true; } },
-      { key: 'Mod-i', run: v => { toggleWrap(v, '*'); return true; } },
+      { key: 'Mod-b', run: v => { FORMAT.bold(v); return true; } },
+      { key: 'Mod-i', run: v => { FORMAT.italic(v); return true; } },
     ])),
     keymap.of([...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab, ...defaultKeymap]),
-    folding, commentField,
+    folding, commentField, paragraphs,
     focusField, EditorView.focusChangeEffect.of((_s, focusing) => focusEffect.of(focusing)),
     preview.of(live ? livePreviewField : []),
     linkClicks, imageInput, theme,

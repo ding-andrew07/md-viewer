@@ -38,6 +38,8 @@ The helper keeps running in the background after you close the window, so starti
 
 ## Editing (Live Preview)
 Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit them in place. Click anywhere and type. The line your cursor is on shows its Markdown (`**`, `#`, `[[ ]]` and so on), and every other line stays rendered.
+- **Enter** starts a new paragraph, with space above it as in Word. **Shift+Enter** goes to the next line in the same paragraph. In a list, Enter adds the next item, and Enter on an empty item ends the list.
+  - In the file, paragraphs are separated by a blank line, as Markdown needs. The app adds it, shows it as a small gap, and the cursor skips over it. Backspace at the start of a paragraph joins it to the one above. Source mode shows the blank lines as they are.
 - Click a link to follow it. On the line you're editing, Ctrl+click it instead.
 - Click a checkbox to tick it. Click a math block or the Properties box to edit its Markdown.
 - The **formatting bar** above the note has bold, italic, strikethrough, highlight, code, headings, lists, checklists, quotes, a note link and **Insert table**. Ctrl+B and Ctrl+I also work.
@@ -49,7 +51,7 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
   - The note still stores an ordinary Markdown table, neatly lined up, so Obsidian and other apps read it as usual.
 - **Ctrl+E**, or the eye/pencil button at the top right, switches to **Reading view**, which you can't edit by accident.
 - The gear has **Source mode** if you'd rather see plain Markdown everywhere while editing.
-- Ctrl+F finds and replaces text in the open note. Ctrl+Z undoes.
+- **Ctrl+F** opens a small find box at the top right of the note. Enter goes to the next match and Shift+Enter to the previous one, **Aa** matches case, the arrow on the left opens *Replace*, and Esc closes it. Ctrl+Z undoes.
 - **Collapse a heading** like in Word: hover a heading and click the arrow to its left. Everything under it is hidden, up to the next heading of the same or a higher level, so collapsing an H1 also hides its H2s. Click the arrow or the **…** to expand it again.
   - It works in Reading view too. Each note remembers which headings are collapsed.
   - Ctrl+Shift+[ collapses the heading the cursor is on, and Ctrl+Shift+] expands it. Ctrl+Alt+[ and Ctrl+Alt+] collapse or expand them all, as do *Collapse/Expand all headings in this note* in the gear menu.
@@ -65,6 +67,7 @@ Comment on any text in a note, as in Google Docs.
 - Comments are saved **inside the note's own file**, in a hidden block (an HTML comment) at the very end, so they stay with the note when you move, rename, copy or sync it. Other Markdown apps don't show the block in the rendered note, but you'll see it there in the raw Markdown. Deleting a note's last comment removes the block.
 
 ## The sidebar
+- **Show or hide it** with the button at the top left of the note, or Ctrl+\\.
 - **Click a note** to open it. **Click any other file** to preview it, if it's an image, PDF, Word document (.docx), video, audio or text file.
   - Word documents are shown as pages, with their formatting, tables, images, headers and footers. The preview is read-only. To edit, double-click the file to open it in Word. Older .doc files can't be previewed.
 - **Double-click any non-note file** to open it in its default Windows app, just like in File Explorer.
