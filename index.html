@@ -1277,7 +1277,7 @@ async function openPath(path, opts = {}) {
 }
 async function readNote(path) {
   const r = await api('GET', rawURL(path)); const raw = await r.text(), disk = norm(raw), { text, threads } = splitNote(disk);
-  return { path, text, threads, disk, mtime: +r.headers.get('X-Mtime'), crlf: raw.includes('\r\n'), savedText: text, rev: 0, savedRev: 0, active: null, draft: null, replies: {} };
+  return { path, text, threads, disk, mtime: +r.headers.get('X-Mtime'), crlf: raw.includes('\r\n'), savedText: text, rev: 0, savedRev: 0, active: null, draft: null, replies: {}, edits: {} };
 }
 let openNo = 0;   // the last file you asked for wins, however long the others take to load
 async function openNote(path, opts = {}) {
@@ -1289,7 +1289,7 @@ async function openNote(path, opts = {}) {
     c = S.unsaved.get(path) || c;
   }
   leaveNote();
-  S.cur = Object.assign(c, { active: null, draft: null, replies: {} }, draftStash.get(path));
+  S.cur = Object.assign(c, { active: null, draft: null, replies: {}, edits: {} }, draftStash.get(path));
   S.contents.set(path, c.text);
   S.recent = [path, ...S.recent.filter(p => p !== path)].slice(0, 30);
   localStorage.setItem(key('recent'), JSON.stringify(S.recent));
@@ -1724,7 +1724,7 @@ function persistUnsaved(list = unsavedNotes().filter(c => c.failed)) {
 function restoreUnsaved() {
   for (const d of [...readJSON(key('unsaved'), []), ...readJSON(key('unsaved', ':'), [])]) {
     if (!d || typeof d.path !== 'string' || typeof d.full !== 'string' || S.unsaved.has(d.path)) continue;
-    S.unsaved.set(d.path, { path: d.path, ...splitNote(d.full), savedText: null, disk: d.disk, mtime: d.mtime, crlf: d.crlf, rev: 0, savedRev: 0, active: null, draft: null, replies: {}, failed: true });
+    S.unsaved.set(d.path, { path: d.path, ...splitNote(d.full), savedText: null, disk: d.disk, mtime: d.mtime, crlf: d.crlf, rev: 0, savedRev: 0, active: null, draft: null, replies: {}, edits: {}, failed: true });
   }
   if (S.unsaved.size) saveNow();
 }
@@ -1791,7 +1791,7 @@ function renderOutline() {
 /* ---------- comments: how they're saved ----------
    A note's comments are saved at the end of its file, in an HTML comment that other Markdown apps don't show in the
    rendered note, so they stay with the note when it's moved, renamed, copied or synced. The rest of the app only sees
-   the note's text without it. S.cur.threads: [{ id, anchor, text, at, resolved, replies: [{ id, text, at }] }]; an anchor says
+   the note's text without it. S.cur.threads: [{ id, anchor, text, at, edited, resolved, replies: [{ id, text, at, edited }] }]; an anchor says
    which text a comment is about (see MdEditor.makeAnchor). The editor keeps track of where that text is while the note is open. */
 const COMMENTS_RE = /(\n\n|\n|^)<!-- notes-comments\n([\s\S]*?)\n-->[ \t]*(?:\n|$)/g;
 function splitNote(full) {
@@ -1820,13 +1820,31 @@ function currentAnchors() {
 function threadsToSave() { const a = currentAnchors(); for (const t of S.cur.threads) t.anchor = a.get(t.id) || t.anchor; return S.cur.threads; }
 
 /* ---------- comments: the open note ---------- */
-// a comment or reply you haven't finished writing is kept while you look at another note
+// a comment, reply or change to one you haven't finished writing is kept while you look at another note
 const draftStash = new Map();
 function keepDraftAnchor() { const c = S.cur; if (c && c.draft) c.draft.anchor = currentAnchors().get(c.draft.id) || c.draft.anchor; }
 function stashDrafts() {
   const c = S.cur; if (!c) return;
-  keepDraftAnchor(); draftStash.delete(c.path);
-  if (c.draft?.text.trim() || Object.values(c.replies).some(t => t.trim())) draftStash.set(c.path, { draft: c.draft?.text.trim() ? c.draft : null, replies: c.replies });
+  keepDraftAnchor(); draftStash.delete(c.path); dropIdleEdits(c);
+  if (c.draft?.text.trim() || Object.values(c.replies).some(t => t.trim()) || Object.keys(c.edits).length) draftStash.set(c.path, { draft: c.draft?.text.trim() ? c.draft : null, replies: c.replies, edits: c.edits });
+}
+// changing a comment or reply: c.edits has what's in each open box, by editKey
+const editKey = (id, rid) => rid ? id + '/' + rid : id;
+const commentItem = (c, id, rid) => { const t = c.threads.find(t => t.id === id); return rid ? t?.replies.find(r => r.id === rid) : t; };
+function dropIdleEdits(c, except) {   // boxes you opened but changed nothing in
+  for (const t of c.threads) if (t.id !== except) for (const x of [t, ...t.replies]) { const k = editKey(t.id, x === t ? null : x.id); if (c.edits[k] === x.text) delete c.edits[k]; }
+}
+function startEdit(id, rid) {
+  const c = S.cur, x = commentItem(c, id, rid), k = editKey(id, rid); if (!x) return;
+  c.edits[k] ??= x.text; activateComment(id);
+  const t = $(`#comments textarea[data-k="${CSS.escape(k)}"]`); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); t.scrollIntoView({ block: 'nearest' }); }
+}
+function endEdit(id, rid, save) {
+  const c = S.cur, k = editKey(id, rid), x = commentItem(c, id, rid), text = (c.edits[k] ?? '').trim();
+  if (save && !text) return startEdit(id, rid);   // to remove a comment, delete it
+  delete c.edits[k];
+  if (save && x && text !== x.text) { x.text = text; x.edited = new Date().toISOString(); commentsChanged(); } else renderComments();
+  $(`#comments [data-id="${CSS.escape(id)}"] ${rid ? `[data-rid="${CSS.escape(rid)}"] ` : ''}[data-c=edit]`)?.focus();
 }
 function syncComments(reset = false) {
   const c = S.cur; if (!c) return;
@@ -1843,6 +1861,7 @@ function showRightTab(tab, open = true) {
 function activateComment(id, scroll = false) {
   const c = S.cur; if (!c) return;
   if (c.draft && c.draft.id !== id && !c.draft.text.trim()) c.draft = null;
+  dropIdleEdits(c, id);
   c.active = id; syncComments(); renderComments();
   if (!id) return;
   if (!scroll) $('#comments .c-card.active')?.scrollIntoView({ block: 'nearest' });
@@ -1877,7 +1896,7 @@ function startComment() {
   syncComments(); c.draft.anchor = currentAnchors().get(id);
   showRightTab('comments'); renderComments(); focusCard(id);
 }
-function focusCard(id) { const t = $(`#comments [data-id="${CSS.escape(id)}"] textarea`); if (t) { t.focus(); t.closest('.c-card').scrollIntoView({ block: 'nearest' }); } }
+function focusCard(id) { const t = $(`#comments [data-id="${CSS.escape(id)}"] textarea:not([data-k])`); if (t) { t.focus(); t.closest('.c-card').scrollIntoView({ block: 'nearest' }); } }
 function submitCard(id) {
   const c = S.cur, at = new Date().toISOString();
   if (c.draft && c.draft.id === id) {
@@ -1900,6 +1919,8 @@ async function commentAction(act, id, rid) {
   if (act === 'submit') return submitCard(id);
   if (act === 'cancel') return cancelCard(id);
   if (!t) return;
+  if (act === 'edit') return startEdit(id, rid);
+  if (act === 'edit-save' || act === 'edit-cancel') return endEdit(id, rid, act === 'edit-save');
   if (act === 'reply') { activateComment(id, true); return focusCard(id); }
   if (act === 'resolve') { t.resolved = new Date().toISOString(); c.active = null; delete c.replies[id]; }
   if (act === 'reopen') { delete t.resolved; c.active = id; }
@@ -1908,6 +1929,7 @@ async function commentAction(act, id, rid) {
     if (!await askConfirm(rid ? 'Delete this reply?' : 'Delete this comment' + (n ? ` and its ${n === 1 ? 'reply' : n + ' replies'}` : '') + '?', 'Delete')) return;
     if (S.cur !== c) return;
     const now = c.threads.find(t => t.id === id); if (!now) return;   // (the note may have been reloaded meanwhile)
+    for (const k of Object.keys(c.edits)) if (rid ? k === editKey(id, rid) : k === id || k.startsWith(id + '/')) delete c.edits[k];
     if (rid) now.replies = now.replies.filter(r => r.id !== rid);
     else { c.threads = c.threads.filter(x => x !== now); delete c.replies[id]; if (c.active === id) c.active = null; }
   }
@@ -1916,7 +1938,7 @@ async function commentAction(act, id, rid) {
 let resolvedOpen = false;
 function renderComments() {
   const box = $('#comments'), c = S.cur, focus = box.contains(document.activeElement) && document.activeElement.matches('textarea') ? document.activeElement : null;
-  const had = focus && { id: focus.closest('.c-card').dataset.id, a: focus.selectionStart, b: focus.selectionEnd };
+  const had = focus && { id: focus.closest('.c-card').dataset.id, k: focus.dataset.k, a: focus.selectionStart, b: focus.selectionEnd };
   $('#c-count').textContent = c && c.threads.filter(t => !t.resolved).length || '';
   if (!c) { box.innerHTML = '<div class="empty-note">Open a note to see its comments</div>'; return; }
   const where = new Map(ED.comments().map(x => [x.id, x])), text = c.text;
@@ -1924,23 +1946,28 @@ function renderComments() {
   const all = [...c.threads, ...(c.draft ? [c.draft] : [])].sort((a, b) => { const x = pos(a), y = pos(b); return x === y ? 0 : x - y; });
   const btn = (act, icon, title) => `<button class="icon-btn" data-c="${act}" title="${title}">${ICONS[icon]}</button>`;
   const when = at => { const d = Date.parse(at); return d ? esc(fmtDate(d)) : ''; };
+  const short = at => { const d = new Date(at); return d.getFullYear() === new Date().getFullYear() ? esc(d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) : when(at); };
+  const stamp = x => `<span title="${when(x.at)}${x.edited ? `, edited ${when(x.edited)}` : ''}">${short(x.at)}${x.edited ? ' · edited' : ''}</span>`;
+  const editBox = (k, what) => `<textarea rows="1" data-k="${esc(k)}" aria-label="Edit ${what}">${esc(c.edits[k])}</textarea>
+    <div class="c-btns"><button class="small-btn" data-c="edit-cancel">Cancel</button><button class="small-btn primary" data-c="edit-save" title="Ctrl+Enter">Save</button></div>`;
   const card = t => {
+    const editing = rid => editKey(t.id, rid) in c.edits, busy = editing() || t.replies.some(r => editing(r.id));   // (one thing to write at a time: the reply box comes back after)
     const w = where.get(t.id), lost = !w || w.lost, active = c.active === t.id;
     const quote = MdEditor.foldKeyText(lost ? String(t.anchor?.quote || '') : text.slice(w.from, Math.min(w.to, w.from + 300))).replace(/[\[\]]/g, '');
-    const reply = t.draft || (active && !t.resolved);
+    const reply = t.draft || (active && !t.resolved && !busy);
     return `<div class="c-card${active ? ' active' : ''}" data-id="${esc(t.id)}">
       <div class="c-quote" title="${esc(quote)}">${esc(quote)}</div>${lost ? '<div class="c-lost">This text is no longer in the note</div>' : ''}`
-      + (t.draft ? '' : `<div class="c-meta"><span>${when(t.at)}</span>${t.resolved ? btn('reopen', 'reopen', 'Reopen') : btn('resolve', 'check', 'Mark as resolved')}${btn('delete', 'trash', 'Delete comment')}</div><div class="c-text">${esc(t.text)}</div>`)
-      + t.replies.map(r => `<div class="c-reply" data-rid="${esc(r.id)}"><div class="c-meta"><span>${when(r.at)}</span>${btn('delete', 'trash', 'Delete reply')}</div><div class="c-text">${esc(r.text)}</div></div>`).join('')
+      + (t.draft ? '' : `<div class="c-meta">${stamp(t)}${editing() ? '' : btn('edit', 'edit', 'Edit comment')}${t.resolved ? btn('reopen', 'reopen', 'Reopen') : btn('resolve', 'check', 'Mark as resolved')}${btn('delete', 'trash', 'Delete comment')}</div>${editing() ? editBox(t.id, 'comment') : `<div class="c-text">${esc(t.text)}</div>`}`)
+      + t.replies.map(r => `<div class="c-reply" data-rid="${esc(r.id)}"><div class="c-meta">${stamp(r)}${editing(r.id) ? '' : btn('edit', 'edit', 'Edit reply')}${btn('delete', 'trash', 'Delete reply')}</div>${editing(r.id) ? editBox(editKey(t.id, r.id), 'reply') : `<div class="c-text">${esc(r.text)}</div>`}</div>`).join('')
       + (reply ? `<textarea rows="1" placeholder="${t.draft ? 'Comment…' : 'Reply…'}">${esc((t.draft ? t.text : c.replies[t.id]) || '')}</textarea>
         <div class="c-btns"><button class="small-btn" data-c="cancel">Cancel</button><button class="small-btn primary" data-c="submit" title="Ctrl+Enter">${t.draft ? 'Comment' : 'Reply'}</button></div>`
-        : t.resolved ? '' : '<button class="c-open-reply" data-c="reply">Reply</button>')
+        : t.resolved || busy ? '' : '<button class="c-open-reply" data-c="reply">Reply</button>')
       + '</div>';
   };
   const open = all.filter(t => !t.resolved), done = all.filter(t => t.resolved);
   box.innerHTML = (open.length ? open.map(card).join('') : `<div class="empty-note">${done.length ? 'No open comments' : 'No comments yet. Select some text and click the comment button, or press Ctrl+Alt+M.'}</div>`)
     + (done.length ? `<details class="c-resolved"${resolvedOpen ? ' open' : ''}><summary>Resolved (${done.length})</summary>${done.map(card).join('')}</details>` : '');
-  const back = had && $(`#comments [data-id="${CSS.escape(had.id)}"] textarea`); if (back) { back.focus(); back.setSelectionRange(had.a, had.b); }
+  const back = had && $(`#comments [data-id="${CSS.escape(had.id)}"] textarea${had.k ? `[data-k="${CSS.escape(had.k)}"]` : ':not([data-k])'}`); if (back) { back.focus(); back.setSelectionRange(had.a, had.b); }
 }
 
 /* ---------- comments: highlighting rendered text (Reading view and table cells) ----------
@@ -2065,11 +2092,13 @@ function initComments() {
     if (e.target.matches('textarea') || !getSelection().isCollapsed) return;   // writing, or copying a comment's text
     if (S.cur.active === id) revealCommentText(id); else activateComment(id, true);
   });
-  box.addEventListener('input', e => { const id = idOf(e.target), c = S.cur; if (!id || !c) return; if (c.draft?.id === id) c.draft.text = e.target.value; else c.replies[id] = e.target.value; });
+  box.addEventListener('input', e => { const id = idOf(e.target), c = S.cur; if (!id || !c) return; if (e.target.dataset.k) c.edits[e.target.dataset.k] = e.target.value; else if (c.draft?.id === id) c.draft.text = e.target.value; else c.replies[id] = e.target.value; });
   box.addEventListener('focusin', e => { const id = idOf(e.target); if (e.target.matches('textarea') && S.cur && S.cur.active !== id) activateComment(id); });
   box.addEventListener('keydown', e => {
     if (!e.target.matches('textarea')) return;
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitCard(idOf(e.target)); }
+    const send = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
+    if (e.target.dataset.k && (send || e.key === 'Escape')) { e.preventDefault(); e.stopPropagation(); return endEdit(idOf(e.target), e.target.closest('.c-reply')?.dataset.rid, send); }
+    if (send) { e.preventDefault(); submitCard(idOf(e.target)); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelCard(idOf(e.target)); }
   });
   box.addEventListener('toggle', e => { if (e.target.matches('.c-resolved')) resolvedOpen = e.target.open; }, true);

@@ -47,7 +47,8 @@
     const own = $$('.cm-grid .cell').find(c => c.textContent.trim() === 'Ana'); own.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
     own.textContent = 'Anastasia Long'; own.dispatchEvent(new Event('input', { bubbles: true })); own.blur(); await wait(200);
     ok('cell comment survives repadding', at(B) === 'Ben', at(B));
-    ok('cell highlighted', [...CSS.highlights.get('note-comment'), ...CSS.highlights.get('note-comment-active')].some(r => r.toString() === 'Ben'), document.hidden);
+    const marked = () => [...CSS.highlights.get('note-comment'), ...CSS.highlights.get('note-comment-active')].some(r => r.toString() === 'Ben'); for (let i = 0; i < 40 && !marked(); i++) await wait(50);   // (painted in a later frame)
+    ok('cell highlighted', marked(), document.hidden);
     // 5. reading view
     $('#btn-mode').click(); await wait(300);
     const hl = () => (paintComments(), 0) || [...CSS.highlights.get('note-comment'), ...CSS.highlights.get('note-comment-active')].map(r => r.toString());

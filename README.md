@@ -83,6 +83,7 @@ Use the share button at the top right of a note, or right-click the note in the 
 Comment on any text in a note, as in Google Docs.
 - **Select some text** and click the round comment button that appears next to it, the comment button in the formatting bar, or press **Ctrl+Alt+M**. It works in Live Preview, in table cells and in Reading view.
 - Comments are listed in the right sidebar, in the **Comments** tab next to the Outline, in the order they appear in the note. Click a comment to go to its text, or click highlighted text to see its comment.
+- **Edit** a comment or reply with the pencil. Ctrl+Enter or *Save* keeps the change, and Esc cancels it. Edited ones are marked *edited*.
 - **Reply** to a comment, mark it as resolved with the **✓**, or delete it with the bin. Ctrl+Enter sends a comment or reply; Esc cancels. Resolved comments move to *Resolved* at the bottom of the tab, where you can reopen or delete them.
 - A comment follows its text as you edit. If you delete the text, the comment stays in the list and says so, and it attaches itself again if the text comes back.
 - Comments are saved **inside the note's own file**, in a hidden block (an HTML comment) at the very end, so they stay with the note when you move, rename, copy or sync it. Other Markdown apps don't show the block in the rendered note, but you'll see it there in the raw Markdown. Deleting a note's last comment removes the block.
