@@ -50,6 +50,7 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
   - A table wider than the page scrolls sideways on its own.
   - The note still stores an ordinary Markdown table, neatly lined up, so Obsidian and other apps read it as usual.
 - **Ctrl+E**, or the eye/pencil button at the top right, switches to **Reading view**, which you can't edit by accident.
+- The bottom bar shows the number of words and characters in the note. **Select some text** to see how many are in it, for example *12 of 340 words*. This works in Reading view too.
 - The gear has **Source mode** if you'd rather see plain Markdown everywhere while editing.
 - **Ctrl+F** opens a small find box at the top right of the note. Enter goes to the next match and Shift+Enter to the previous one, **Aa** matches case, the arrow on the left opens *Replace*, and Esc closes it. Ctrl+Z undoes.
 - **Collapse a heading** like in Word: hover a heading and click the arrow to its left. Everything under it is hidden, up to the next heading of the same or a higher level, so collapsing an H1 also hides its H2s. Click the arrow or the **…** to expand it again.

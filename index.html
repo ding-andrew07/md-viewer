@@ -1318,7 +1318,7 @@ function applyMode(sub, keepScroll = true) {
   updateToolbar();
   if (read) renderView(sub, keepScroll);
   else { ED.setFolds(getFolds()); ED.view.requestMeasure(); if (sub) scrollEditorToHeading(sub); }
-  schedulePaint(); $('#c-add').hidden = true;
+  schedulePaint(); scheduleStats(); $('#c-add').hidden = true;
 }
 /* the editor's hooks: how it renders embeds/math/tables and follows links */
 function makeEditor() {
@@ -1327,7 +1327,7 @@ function makeEditor() {
     title: () => S.cur ? S.files.get(S.cur.path)?.name || '' : '',
     titleDOM: el => makeTitleEditable(el, () => S.cur && S.cur.path, () => { ED.goTo(0); ED.focus(); }),
     onChange: text => { if (!S.cur || text === S.cur.text) return; S.cur.text = text; scheduleSave(); updateStats(); clearTimeout(makeEditor.ot); makeEditor.ot = setTimeout(() => { renderOutline(); renderComments(); }, 400); },
-    onUpdate: () => schedulePaint(),
+    onUpdate: () => { schedulePaint(); scheduleStats(); },
     isResolved: target => { const r = resolveWiki(target); return !!(r.note || r.att); },
     openWiki: target => {
       const r = resolveWiki(target);
@@ -1524,9 +1524,20 @@ function updateSaveStatus() {
 }
 function updateStats() {
   if (!S.cur) return;
-  const words = (parseFrontmatter(S.cur.text).body.match(/\S+/g) || []).length;
-  $('#st-words').textContent = `${words.toLocaleString()} words · ${S.cur.text.length.toLocaleString()} characters`;
+  const sel = selectedText(), of = (n, total, what) => (sel ? n.toLocaleString() + ' of ' : '') + `${total.toLocaleString()} ${what}`;
+  $('#st-words').textContent = of(countWords(sel), countWords(S.cur.text), 'words') + ' · ' + of(sel.length, S.cur.text.length, 'characters');
 }
+// something with a letter or digit in it, so list bullets, "##" and table lines don't count as words
+const countWords = text => (parseFrontmatter(text).body.match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
+// what's selected in the note: in the editor, in a table cell or in Reading view
+function selectedText() {
+  const sel = getSelection(), within = el => !!el && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer);
+  if (S.mode === 'read') return within($('#view .md')) ? sel.toString() : '';
+  const cell = document.activeElement?.closest('.cm-grid .cell.editing'); if (cell) return within(cell) ? sel.toString() : '';
+  const { state } = ED.view, { from, to } = state.selection.main; return state.sliceDoc(from, to);
+}
+let statsTimer = null;
+function scheduleStats() { statsTimer ||= setTimeout(() => { statsTimer = null; updateStats(); }, 60); }
 function setStatusLeft(t) { $('#st-left').textContent = t; }
 
 /* ---------- outline ---------- */
@@ -1804,7 +1815,7 @@ function initComments() {
     add.hidden = false;
   };
   const later = () => { clearTimeout(timer); add.hidden = true; timer = setTimeout(place, 150); };
-  document.addEventListener('selectionchange', later);
+  document.addEventListener('selectionchange', () => { later(); scheduleStats(); });
   $('#content').addEventListener('scroll', later, true); window.addEventListener('resize', later);
 
   // click commented text to select its thread; click elsewhere in the note to deselect it
