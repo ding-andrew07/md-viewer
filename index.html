@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script src="lib/marked.min.js"></script>
 <script src="lib/editor.js"></script>
+<script src="lib/export.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <style>
 :root{
@@ -94,6 +95,7 @@ body.no-right #right,body.no-left #left,body.no-left #resizer{display:none}
 
 .search-result{padding:6px 8px;border-radius:5px;cursor:pointer;margin-bottom:2px}
 .search-result:hover{background:var(--hover)}
+.search-result .sr-snip:hover{color:var(--text)}
 .search-result .sr-name{font-size:13.5px;color:var(--text)}
 .search-result .sr-path{font-size:11.5px;color:var(--faint);margin-bottom:2px}
 .search-result .sr-snip{font-size:12.5px;color:var(--muted);margin-top:3px;line-height:1.4;word-break:break-word}
@@ -101,6 +103,19 @@ body.no-right #right,body.no-left #left,body.no-left #resizer{display:none}
 .search-meta{font-size:12px;color:var(--faint);padding:2px 4px 8px}
 
 /* ---------- main ---------- */
+#tabbar{display:flex;align-items:center;gap:2px;height:34px;flex:none;padding:4px 6px 0;background:var(--bg2);border-bottom:1px solid var(--border)}
+#tab-list{display:flex;min-width:0;height:100%;overflow-x:auto;scrollbar-width:none}
+#tab-list::-webkit-scrollbar{display:none}
+.tab{display:flex;align-items:center;gap:4px;flex:0 1 190px;min-width:76px;height:31px;padding:0 5px 0 12px;border:1px solid transparent;border-bottom:0;border-radius:7px 7px 0 0;color:var(--muted);font-size:12.5px;cursor:pointer;user-select:none}
+.tab:hover{background:var(--hover);color:var(--text)}
+.tab.on{background:var(--bg);border-color:var(--border);color:var(--text)}
+.tab-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tab-x{flex:none;display:flex;padding:3px;background:none;border:0;border-radius:4px;color:var(--faint);cursor:pointer;opacity:0}
+.tab-x svg{width:12px;height:12px}
+.tab:hover .tab-x,.tab.on .tab-x{opacity:1}
+.tab-x:hover{background:var(--bg3);color:var(--text)}
+#btn-newtab{padding:5px;margin-bottom:3px}
+#btn-newtab svg{width:15px;height:15px}
 #main{display:flex;flex-direction:column;min-width:0;min-height:0}
 #topbar{height:40px;display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--border);flex:none}
 #crumbs{flex:1;text-align:center;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -114,7 +129,7 @@ body.paper{
   --bg:#2b2b2b; --bg2:#323232; --bg3:#3c3c3c; --hover:#3d3d3d; --border:#444;
   --text:#e4e4e4; --muted:#b4b4b4; --faint:#8c8c8c;
 }
-body.paper #editor,body.paper #view{
+body.paper #editor,body.paper #view,body.paper .read-find,#print{
   --canvas:#fff; --page:#fff;
   --text:#1f1f1f; --muted:#555; --faint:#8a8a8a; --heading:#111; --code-fg:#b4325a;
   --bg:#fff; --bg2:#f4f4f5; --bg3:#ececee; --hover:#f0f0f0; --border:#dcdcdc;
@@ -236,6 +251,7 @@ table.cm-grid{border-collapse:collapse;margin:0;font-size:15px;line-height:1.5}
 .find-box.replacing .fb-more svg{transform:rotate(90deg)}
 .fb-replace{display:none;grid-column:2/-1;align-items:center;gap:2px}
 .find-box.replacing .fb-replace{display:flex}
+.read-find{position:absolute;top:10px;right:22px;z-index:5;grid-template-columns:minmax(80px,250px) repeat(4,28px);max-width:calc(100% - 32px)}
 .fb-replace .fb-field{flex:1}
 .fb-text{height:28px;padding:0 9px;background:none;border:0;border-radius:6px;color:var(--link);font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
 #fileview{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0}
@@ -266,6 +282,10 @@ table.cm-grid{border-collapse:collapse;margin:0;font-size:15px;line-height:1.5}
 kbd,.kbd{background:var(--bg3);border:1px solid #444;border-radius:4px;padding:1px 6px;font-family:var(--mono);font-size:12px;color:var(--muted)}
 #statusbar{height:26px;flex:none;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;font-size:12px;color:var(--faint);border-top:1px solid var(--border);background:var(--bg2)}
 #st-left{margin-right:auto}
+#st-update{display:flex;align-items:center;gap:6px;margin-right:auto;color:var(--text)}
+#st-update button{background:none;border:0;padding:0 2px;color:var(--link);font-size:12px;cursor:pointer;display:flex;align-items:center}
+#st-update button:hover{text-decoration:underline}
+#st-update svg{width:11px;height:11px;color:var(--faint)}
 #st-save.dirty{color:#e0a458}
 
 /* ---------- right ---------- */
@@ -282,6 +302,8 @@ kbd,.kbd{background:var(--bg3);border:1px solid #444;border-radius:4px;padding:1
 .cm-comment{background:rgba(255,160,0,.22);cursor:pointer}
 .cm-comment.is-active{background:rgba(255,160,0,.45)}
 /* Reading view and table cells, where the text is highlighted without changing the page */
+::highlight(find){background-color:rgba(255,208,0,.35)}
+::highlight(find-current){background-color:rgba(255,150,0,.7)}
 ::highlight(note-comment){background-color:rgba(255,160,0,.22)}
 ::highlight(note-comment-active){background-color:rgba(255,160,0,.45)}
 #c-add{position:fixed;z-index:20;background:var(--bg2);border:1px solid var(--border);border-radius:50%;padding:7px;color:var(--link);box-shadow:0 2px 8px rgba(0,0,0,.3)}
@@ -324,6 +346,7 @@ kbd,.kbd{background:var(--bg3);border:1px solid #444;border-radius:4px;padding:1
 .md table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
 .md th,.md td{border:1px solid var(--border);padding:6px 12px;text-align:left;overflow-wrap:normal;word-break:normal;min-width:3.5em;vertical-align:top}
 .md th{background:var(--bg2)}
+.md [align=right]{text-align:right}.md [align=center]{text-align:center}
 .md ul,.md ol{padding-left:1.6em}
 .md li{margin:.15em 0}
 .md li::marker{color:var(--faint)}
@@ -384,6 +407,24 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
 .menu-sep{height:1px;background:var(--border);margin:4px 2px}
 #toast{position:fixed;bottom:40px;right:20px;background:var(--bg3);border:1px solid #444;padding:9px 14px;border-radius:7px;font-size:13px;z-index:70;opacity:0;transition:opacity .2s;pointer-events:none;max-width:420px}
 #toast.show{opacity:1}
+
+/* ---------- on paper and in a PDF ---------- */
+#print{display:none}
+@media print{
+  @page{margin:2.2cm;background:#fff}
+  html,body,body.paper{height:auto;overflow:visible;background:#fff}
+  #app,#welcome,#modal-bg,#menu,#toast,#c-add{display:none !important}
+  #print{display:block}
+  #print .md{font-size:11pt;line-height:1.55}
+  #print .md>:first-child{margin-top:0}
+  #print h1,#print h2,#print h3,#print h4,#print h5,#print h6{break-after:avoid}
+  #print pre,#print blockquote,#print .callout,#print tr,#print img{break-inside:avoid}
+  #print pre{white-space:pre-wrap;overflow:visible}
+  #print table{display:table;overflow:visible}
+  #print thead{display:table-header-group}
+  #print .katex-display{overflow:visible}
+  #print *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
 </style>
 </head>
 <body>
@@ -409,11 +450,13 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
   </aside>
   <div id="resizer"></div>
   <main id="main">
+    <div id="tabbar"><div id="tab-list"></div><button class="icon-btn" id="btn-newtab" title="Open a note in a new tab (Ctrl+T)"></button></div>
     <div id="topbar">
       <button class="icon-btn" id="btn-left" title="Show or hide the sidebar (Ctrl+\)"></button>
       <button class="icon-btn" id="btn-back" title="Back (Alt+←)"></button>
       <button class="icon-btn" id="btn-fwd" title="Forward (Alt+→)"></button>
       <div id="crumbs"></div>
+      <button class="icon-btn" id="btn-export" title="Export, print or copy this note" hidden></button>
       <button class="icon-btn" id="btn-mode" title="Toggle reading / editing (Ctrl+E)"></button>
       <button class="icon-btn" id="btn-right" title="Show or hide the outline and comments"></button>
     </div>
@@ -450,6 +493,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
     </div>
     <div id="statusbar">
       <span id="st-left"></span>
+      <span id="st-update" hidden></span>
       <span id="st-words"></span>
       <span id="st-save"></span>
     </div>
@@ -480,6 +524,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
 </div>
 <button class="icon-btn" id="c-add" title="Comment (Ctrl+Alt+M)" hidden></button>
 <div id="menu" hidden></div>
+<div id="print"></div>
 <div id="toast"></div>
 
 <script>
@@ -520,6 +565,9 @@ const ICONS = {
   gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>',
   chev:'<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
   comment:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/><path d="M12 7v6M9 10h6"/></svg>',
+  export:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
+  close:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>',
   reopen:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
   trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
@@ -571,11 +619,12 @@ const S = {
   extraDirs: new Set(),
   byName: new Map(), lowerPaths: new Map(), attByName: new Map(), attLower: new Map(),
   contents: new Map(), indexed: false,   // note text, for search
-  cur: null,             // open note {path, text, savedText, mtime, crlf}
+  cur: null,             // open note {path, text, savedText, disk (the file as last read or saved), mtime, crlf, threads...}
+  unsaved: new Map(),    // path -> a note you left whose edits aren't on disk yet
+  tabs: [], tab: null, closedTabs: [],
   active: null,          // path shown in the main pane (note or other file)
   mode: localStorage.getItem('mdv.viewMode') === 'read' ? 'read' : 'live',   // 'live' = Live Preview (editable), 'read' = Reading view
   source: localStorage.getItem('mdv.source') === '1',                          // show raw Markdown instead of Live Preview
-  history: [], hpos: -1,
   expanded: new Set(), groups: {}, hidden: new Set(), selectedDir: '', recent: [],
   sel: new Set(), selAnchor: null, undo: [], redo: [],   // sidebar multi-selection; undo/redo of moves and renames
   showAll: localStorage.getItem('mdv.showAll') !== '0',
@@ -646,7 +695,7 @@ async function start() {
     $('#welcome-msg').textContent = e.status === 403 ? 'This page has to be opened through the Notes launcher (Notes.cmd).' : e.message;
     $('#welcome').hidden = false; return;
   }
-  S.cur = null; S.active = null; S.history = []; S.hpos = -1; S.contents.clear(); S.indexed = false;
+  S.cur = null; S.active = null; S.contents.clear(); S.indexed = false; S.closedTabs = [];
   S.sel.clear(); S.selAnchor = null; S.undo = []; S.redo = [];
   $('#vault-name').innerHTML = ICONS.vault + '<span>' + esc(S.rootName) + '</span>';
   $('#vault-name').title = S.rootAbs + ' — click to change the main folder';
@@ -655,14 +704,21 @@ async function start() {
   S.hidden = loadPathSet('hidden');
   updateCounts();
   renderTree(); showEmpty();
-  const last = localStorage.getItem(key('last'));
-  if (last && !rootOf(last) && S.entries.has(last)) await openPath(last);
+  restoreUnsaved();
+  // the tabs that were open last time. Those in another folder wait until it's loaded.
+  const last = localStorage.getItem(key('last')), saved = readJSON(key('tabs'), null) || { paths: last ? [last] : [], active: 0 };
+  S.tabs = saved.paths.filter(p => rootOf(p) ? otherOf(p) : S.entries.has(p)).map(p => newTab(p));
+  if (!S.tabs.length) S.tabs.push(newTab());
+  S.tab = S.tabs.find(t => t.path && t.path === saved.paths[saved.active]) || S.tabs[0];
+  renderTabs();
+  const showLast = async id => { const t = S.tab; if (!S.active && t.path && rootOf(t.path) === id && S.entries.has(t.path)) await openPath(t.path, { tab: t }); };
+  await showLast('');
   const indexed = [buildIndex('')];
   // the other folders may be huge, so the main one is usable while they load
   await Promise.all(S.others.map(async o => {
     if (!await loadRoot(o.id) || S.startNo !== startNo) return;
     mergeTrees(); renderTree();
-    if (last && rootOf(last) === o.id && !S.active && S.entries.has(last)) await openPath(last);
+    await showLast(o.id);
     indexed.push(buildIndex(o.id));
   }));
   await Promise.all(indexed);
@@ -700,7 +756,8 @@ async function setOtherAll(id, all) {
 }
 async function removeOther(id) {
   const o = otherOf(id); if (!o) return;
-  if (isDirty()) await saveNow();
+  await saveNow();
+  if (unsavedNotes().some(c => rootOf(c.path) === id)) return toast(`${o.name} has edits that couldn't be saved yet. Try again when they are.`, 5000);
   try { setOthers((await (await api('POST', '/api/remove-other', { id })).json()).others); }
   catch (e) { return toast('Could not remove it: ' + e.message, 5000); }
   S.trees.delete(id); mergeTrees();
@@ -709,16 +766,19 @@ async function removeOther(id) {
   toast(`Removed ${o.name} from the sidebar. Its files are untouched.`, 3500);
 }
 async function changeFolder() {
-  if (isDirty()) await saveNow();
+  await saveNow();
   toast('A folder picker opened — it may be behind this window.', 4000);
+  S.pauseSaving = true;   // paths mean something else once the folder has changed. What isn't saved by now is kept for when you come back.
   try {
     const r = await (await api('POST', '/api/pick-root')).json();
-    if (!r.cancelled) await start();
+    if (!r.cancelled) { if (S.cur) leaveNote(); persistUnsaved(unsavedNotes()); S.unsaved.clear(); S.cur = null; S.pauseSaving = false; await start(); }
   } catch (e) { toast('Could not change folder: ' + e.message); }
+  S.pauseSaving = false;
 }
 // close or deselect what is no longer there
 function dropMissing(overtaken = new Set()) {
-  if (S.active && !S.entries.has(S.active) && !overtaken.has(rootOf(S.active))) { S.cur = null; S.active = null; showEmpty(); }
+  // (not a note with unsaved edits: saving puts it back)
+  removeTabs(S.tabs.filter(t => { const r = t.path && rootOf(t.path); return t.path && !S.entries.has(t.path) && S.trees.has(r) && !S.trees.get(r).error && !overtaken.has(r) && !unsavedNotes().some(c => c.path === t.path); }));
   for (const p of S.sel) if (!S.entries.has(p) && !S.extraDirs.has(p)) S.sel.delete(p);
 }
 // roots: only rescan these folders ('' = main). After a change in one folder there's no need to rescan a huge other one.
@@ -1201,39 +1261,140 @@ function saveExpanded() { savePathSet('expanded', S.expanded); }
 function expandTo(path) { let d = dirname(path); while (d) { S.expanded.add(d); d = dirname(d); } saveExpanded(); }
 
 /* ---------- opening things ---------- */
-function isDirty() { return !!S.cur && (S.cur.text !== S.cur.savedText || S.cur.rev !== S.cur.savedRev); }   // rev counts changes to its comments
-function pushHistory(path) { if (S.history[S.hpos] === path) return; S.history = S.history.slice(0, S.hpos + 1); S.history.push(path); S.hpos = S.history.length - 1; }
+const isDirty = (c = S.cur) => !!c && (c.text !== c.savedText || c.rev !== c.savedRev);   // rev counts changes to its comments
+const nameOf = p => stripMd(basename(p));
+const isIn = (p, dir) => p === dir || p.startsWith(dir + '/');
+function pushHistory(path) { const t = S.tab; if (t.history[t.hpos] === path) return; t.history = [...t.history.slice(0, t.hpos + 1), path]; t.hpos = t.history.length - 1; }
+// opts: sub = heading to go to, newTab = open in a new tab, tab = open in this tab, push: false = don't add to the tab's history
 async function openPath(path, opts = {}) {
-  const e = S.entries.get(path); if (!e || e.dir) return toast('Not found: ' + show(path));
-  return e.isMd ? openNote(path, opts) : openFile(path, opts);
+  const e = S.entries.get(path); if ((!e || e.dir) && !S.unsaved.has(path)) return toast('Not found: ' + show(path));
+  if (!opts.tab) {
+    const at = path === S.active ? S.tab : S.tabs.find(t => t.path === path);
+    if (at && opts.push !== false) opts = { ...opts, tab: at, push: false };   // it's already open: go to its tab
+    else if (opts.newTab && S.tab.path) opts = { ...opts, tab: newTab() };
+  }
+  return !e || e.isMd ? openNote(path, opts) : openFile(path, opts);
 }
 async function readNote(path) {
-  const r = await api('GET', rawURL(path)); const raw = await r.text();
-  return { ...splitNote(norm(raw)), mtime: +r.headers.get('X-Mtime'), crlf: raw.includes('\r\n') };
+  const r = await api('GET', rawURL(path)); const raw = await r.text(), disk = norm(raw), { text, threads } = splitNote(disk);
+  return { path, text, threads, disk, mtime: +r.headers.get('X-Mtime'), crlf: raw.includes('\r\n'), savedText: text, rev: 0, savedRev: 0, active: null, draft: null, replies: {} };
 }
+let openNo = 0;   // the last file you asked for wins, however long the others take to load
 async function openNote(path, opts = {}) {
-  if (S.cur && S.cur.path === path && S.active === path) { if (opts.sub) scrollToHeading(opts.sub); return; }
-  if (isDirty()) await saveNow();
-  let r; try { r = await readNote(path); } catch (e) { return toast('Could not open: ' + e.message); }
-  stashDrafts();
-  S.cur = { path, text: r.text, savedText: r.text, mtime: r.mtime, crlf: r.crlf, threads: r.threads, rev: 0, savedRev: 0, active: null, draft: null, replies: {}, ...draftStash.get(path) };
-  S.active = path; S.contents.set(path, r.text);
-  if (opts.push !== false) pushHistory(path);
+  if (S.cur && S.cur.path === path && S.active === path && (opts.tab || S.tab) === S.tab) { if (opts.sub) scrollToHeading(opts.sub); return; }
+  const n = ++openNo; let c = S.unsaved.get(path);
+  if (!c) {
+    try { c = await readNote(path); } catch (e) { return n === openNo ? toast('Could not open: ' + e.message) : undefined; }
+    if (n !== openNo) return;
+    c = S.unsaved.get(path) || c;
+  }
+  leaveNote();
+  S.cur = Object.assign(c, { active: null, draft: null, replies: {} }, draftStash.get(path));
+  S.contents.set(path, c.text);
   S.recent = [path, ...S.recent.filter(p => p !== path)].slice(0, 30);
   localStorage.setItem(key('recent'), JSON.stringify(S.recent));
-  localStorage.setItem(key('last'), path);
-  expandTo(path); S.selectedDir = dirname(path);
-  renderTree(); $('#tree .tree-item.active')?.scrollIntoView({ block: 'nearest' });
+  showInTab(path, opts);
   showNote(opts.sub);
 }
-async function openFile(path, opts = {}) {
-  if (isDirty()) await saveNow();
-  stashDrafts();
-  S.cur = null; S.active = path;
-  if (opts.push !== false) pushHistory(path);
+// Before another file is shown: remember where you were in this one, and save it. Nothing waits for that save, and nothing is
+// lost if it fails: the note stays in S.unsaved until it's on disk, and opening it again brings back your version.
+function leaveNote() {
+  const c = S.cur; if (!c) return;
+  clearTimeout(saveTimer); threadsToSave(); stashDrafts(); readFind.close();
+  S.tab.snap = { path: c.path, editor: ED.leave(), view: $('#view').scrollTop };
+  if (isDirty(c)) { S.unsaved.set(c.path, c); saveNow(); }
+}
+function showInTab(path, opts) {
+  const t = opts.tab || S.tab; if (!S.tabs.includes(t)) S.tabs.splice(S.tabs.indexOf(S.tab) + 1, 0, t);
+  S.tab = t; t.path = S.active = path;
+  if (opts.push !== false || !t.history.length) pushHistory(path);
   localStorage.setItem(key('last'), path);
   expandTo(path); S.selectedDir = dirname(path);
   renderTree(); $('#tree .tree-item.active')?.scrollIntoView({ block: 'nearest' });
+  tabsChanged();
+}
+
+/* ---------- tabs ----------
+   Each tab has a file, its own back/forward history, and where you were in the file (with its undo history). */
+let tabNo = 0;
+function newTab(path = null) { return { id: ++tabNo, path, history: [], hpos: -1, snap: null }; }
+function tabsChanged() {
+  renderTabs();
+  const open = S.tabs.filter(t => t.path); localStorage.setItem(key('tabs'), JSON.stringify({ paths: open.map(t => t.path), active: open.indexOf(S.tab) }));
+}
+function renderTabs() {
+  const box = $('#tab-list');
+  box.innerHTML = S.tabs.map(t => `<div class="tab${t === S.tab ? ' on' : ''}" data-tab="${t.id}" draggable="true" title="${esc(t.path ? show(t.path) : '')}"><span class="tab-name">${t.path ? esc(nameOf(t.path)) : 'New tab'}</span><button class="tab-x" title="Close (Ctrl+W)">${ICONS.close}</button></div>`).join('');
+  box.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+const tabOf = el => { const d = el.closest('[data-tab]'); return d && S.tabs.find(t => t.id === +d.dataset.tab); };
+async function showTab(t) {
+  if (t === S.tab && S.active) return;
+  if (t.path && (S.entries.has(t.path) || S.unsaved.has(t.path))) return openPath(t.path, { tab: t, push: false });
+  ++openNo; leaveNote(); S.cur = null; S.active = null; S.tab = t;
+  showEmpty(); renderTree(); renderTabs();
+  if (t.path) toast('Not found: ' + show(t.path));
+}
+function stepTab(by) { const n = S.tabs.length; if (n > 1) showTab(S.tabs[(S.tabs.indexOf(S.tab) + by + n) % n]); }
+async function closeTab(t = S.tab) {
+  const i = S.tabs.indexOf(t); if (i < 0) return;
+  if (t.path) S.closedTabs = [...S.closedTabs, t.path].slice(-20);
+  if (t !== S.tab) { S.tabs.splice(i, 1); return tabsChanged(); }
+  leaveNote(); removeTabs([t]);
+}
+// take tabs away; if the one you're in is among them, show its neighbour
+function removeTabs(gone) {
+  if (!gone.length) return;
+  const i = S.tabs.slice(0, S.tabs.indexOf(S.tab)).filter(t => !gone.includes(t)).length, here = gone.includes(S.tab);
+  S.tabs = S.tabs.filter(t => !gone.includes(t));
+  if (here) {
+    ++openNo; S.cur = null; S.active = null;
+    if (!S.tabs.length) S.tabs.push(newTab());
+    S.tab = S.tabs[Math.min(i, S.tabs.length - 1)];
+    showEmpty(); renderTree(); if (S.tab.path) showTab(S.tab);
+  }
+  tabsChanged();
+}
+function reopenTab() { while (S.closedTabs.length) { const p = S.closedTabs.pop(); if (S.entries.has(p)) return openPath(p, { newTab: true }); } }
+function tabMenu(t) {
+  return [
+    { label: 'Close  (Ctrl+W)', action: () => closeTab(t) },
+    ...(S.tabs.length > 1 ? [{ label: 'Close other tabs', action: async () => { if (t !== S.tab) await showTab(t); removeTabs(S.tabs.filter(x => x !== t)); } }] : []),
+    ...(S.closedTabs.length ? [{ label: 'Reopen closed tab  (Ctrl+Shift+T)', action: reopenTab }] : []),
+    ...(t.path ? ['-', { label: 'Show in File Explorer', action: () => reveal(t.path) }, { label: 'Copy path', action: () => copyPath(t.path) }] : []),
+  ];
+}
+function initTabs() {
+  const box = $('#tab-list'); let drag = null;
+  S.tabs = [S.tab = newTab()]; renderTabs();
+  $('#btn-newtab').innerHTML = ICONS.plus; $('#btn-newtab').onclick = () => openSwitcher(true);
+  box.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });   // no autoscroll on middle-click
+  box.addEventListener('auxclick', e => { const t = tabOf(e.target); if (t && e.button === 1) closeTab(t); });
+  box.addEventListener('click', e => { const t = tabOf(e.target); if (t) e.target.closest('.tab-x') ? closeTab(t) : showTab(t); });
+  box.addEventListener('contextmenu', e => { const t = tabOf(e.target); if (t) { e.preventDefault(); e.stopPropagation(); showMenu(e.clientX, e.clientY, tabMenu(t)); } });
+  box.addEventListener('wheel', e => { if (!e.deltaX) box.scrollLeft += e.deltaY; }, { passive: true });
+  box.addEventListener('dragstart', e => { drag = tabOf(e.target); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', drag?.path || ''); });
+  box.addEventListener('dragover', e => {
+    const over = drag && tabOf(e.target); if (!drag) return; e.preventDefault(); if (!over || over === drag) return;
+    const r = e.target.closest('.tab').getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+    const rest = S.tabs.filter(t => t !== drag); rest.splice(rest.indexOf(over) + (after ? 1 : 0), 0, drag);
+    if (rest.some((t, i) => t !== S.tabs[i])) { S.tabs = rest; box.insertBefore(box.querySelector(`[data-tab="${drag.id}"]`), after ? e.target.closest('.tab').nextSibling : e.target.closest('.tab')); }
+  });
+  box.addEventListener('drop', e => { if (drag) e.preventDefault(); });
+  box.addEventListener('dragend', () => { drag = null; tabsChanged(); });
+  // before the editor sees them: Ctrl+Tab in a table would go to the next cell
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || modal) return; const k = e.key.toLowerCase();
+    const run = k === 'tab' ? () => stepTab(e.shiftKey ? -1 : 1) : k === 'pagedown' ? () => stepTab(1) : k === 'pageup' ? () => stepTab(-1)
+      : k === 'w' && !e.shiftKey ? () => closeTab() : k === 't' ? () => e.shiftKey ? reopenTab() : openSwitcher(true) : null;
+    if (run) { e.preventDefault(); e.stopPropagation(); run(); }
+  }, true);
+}
+
+function openFile(path, opts = {}) {
+  ++openNo; leaveNote();
+  S.cur = null;
+  showInTab(path, opts);
   showFile(S.entries.get(path));
 }
 function setCrumbs(path, name) {
@@ -1246,26 +1407,29 @@ function showEmpty() {
   $('#placeholder').hidden = false; $('#view').hidden = $('#editor').hidden = $('#fileview').hidden = true;
   $('#fileview').innerHTML = '';
   $('#crumbs').innerHTML = ''; document.title = S.rootName || 'Notes';
-  $('#outline').innerHTML = ''; $('#st-words').textContent = $('#st-save').textContent = '';
-  $('#btn-mode').hidden = true;
+  $('#outline').innerHTML = ''; $('#st-words').textContent = ''; updateSaveStatus();
+  $('#btn-mode').hidden = $('#btn-export').hidden = true;
   renderComments();
 }
 function showNote(sub) {
   const c = S.cur;
   $('#placeholder').hidden = true; $('#fileview').hidden = true; $('#fileview').innerHTML = '';
-  $('#btn-mode').hidden = false;
-  setCrumbs(c.path, S.files.get(c.path).name);
-  ED.setDoc(c.text); syncComments(true);
+  $('#btn-mode').hidden = $('#btn-export').hidden = false;
+  const snap = S.tab.snap && S.tab.snap.path === c.path ? S.tab.snap : null; S.tab.snap = null;
+  setCrumbs(c.path, nameOf(c.path));
+  if (snap) ED.restore(snap.editor, c.text); else ED.setDoc(c.text);
+  syncComments(true);
   applyMode(sub, false);
+  if (snap && !sub) { if (S.mode === 'read') $('#view').scrollTop = snap.view; else ED.scrollBack(snap.editor); }
   renderOutline(); renderComments(); updateStats(); updateSaveStatus();
 }
 function showFile(e) {
   $('#toolbar').hidden = true;
   $('#placeholder').hidden = true; $('#view').hidden = $('#editor').hidden = true; $('#fileview').hidden = false;
-  $('#btn-mode').hidden = true;
+  $('#btn-mode').hidden = $('#btn-export').hidden = true;
   setCrumbs(e.path, e.fname);
   $('#outline').innerHTML = '<div class="empty-note">—</div>'; renderComments();
-  $('#st-words').textContent = `${e.ext.toUpperCase() || 'File'} · ${fmtSize(e.size)} · modified ${fmtDate(e.mtime)}`; $('#st-save').textContent = '';
+  $('#st-words').textContent = `${e.ext.toUpperCase() || 'File'} · ${fmtSize(e.size)} · modified ${fmtDate(e.mtime)}`; updateSaveStatus();
   const kind = KIND[e.ext]; const url = rawURL(e.path, e.mtime);
   const stem = stripExt(e.fname);
   const bar = `<div class="fv-bar"><span class="grow"><span class="fv-name">${esc(stem)}</span>${esc(e.fname.slice(stem.length))}</span>
@@ -1314,7 +1478,7 @@ function applyMode(sub, keepScroll = true) {
   $('#btn-mode').innerHTML = read ? ICONS.edit : ICONS.read;
   $('#btn-mode').title = (read ? 'Switch to editing (Live Preview)' : 'Switch to reading view') + ' (Ctrl+E)';
   if (!S.cur) return;
-  $('#view').hidden = !read; $('#editor').hidden = read;
+  $('#view').hidden = !read; $('#editor').hidden = read; if (!read) readFind.close();
   updateToolbar();
   if (read) renderView(sub, keepScroll);
   else { ED.setFolds(getFolds()); ED.view.requestMeasure(); if (sub) scrollEditorToHeading(sub); }
@@ -1376,6 +1540,8 @@ function makeEditor() {
     renderProps: src => { const { fm } = parseFrontmatter(src + '\n'); return fm && fm.length ? renderProps(fm) : ''; },
     back: () => goBack(), forward: () => goFwd(),
     saveImage: file => saveImage(file),
+    toHTML: text => markdownToHTML(text),
+    lostImages: n => toast(`The text was pasted, but not ${n === 1 ? 'the picture' : `the ${n} pictures`} in it. Copy and paste ${n === 1 ? 'it on its own' : 'them one at a time'}.`, 7000),
     // tables
     renderInline: (el, text) => {
       renderMarkdownInto(el, text, S.cur ? S.cur.path : '', 1);
@@ -1433,13 +1599,13 @@ function scrollEditorToHeading(sub) {
 }
 function renderView(sub, keepScroll = true) {
   const v = $('#view'); const top = v.scrollTop;
-  v.innerHTML = `<div class="page"><div class="inline-title">${esc(S.files.get(S.cur.path).name)}</div><div class="md"></div></div>`;
+  v.innerHTML = `<div class="page"><div class="inline-title">${esc(nameOf(S.cur.path))}</div><div class="md"></div></div>`;
   renderMarkdownInto(v.querySelector('.md'), S.cur.text, S.cur.path, 0);
   addReadingFolds(v.querySelector('.md'));
   makeTitleEditable(v.querySelector('.inline-title'), () => S.cur && S.cur.path);
   v.scrollTop = keepScroll ? top : 0;
   if (sub) scrollToHeading(sub);
-  schedulePaint();
+  readFind.refresh(); schedulePaint();
 }
 /* ---------- collapsed headings, remembered per note (the editor and Reading view share them) ---------- */
 function getFolds() { if (!S.cur) return []; try { return JSON.parse(localStorage.getItem(key('folds', S.cur.path)) || '{}')[S.cur.path] || []; } catch { return []; } }
@@ -1497,35 +1663,98 @@ function scrollToHeading(sub) {
 }
 
 /* ---------- saving ---------- */
-let saveTimer = null, saveChain = Promise.resolve();
+let saveTimer = null, saveChain = Promise.resolve(), retryTimer = null;
+const RETRY_MS = 4000;
+const unsavedNotes = () => [...new Set([S.cur, ...S.unsaved.values()])].filter(c => isDirty(c));
 function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, AUTOSAVE_MS); updateSaveStatus(); }
-function saveNow() { clearTimeout(saveTimer); saveChain = saveChain.then(doSave, doSave); return saveChain; }
-async function doSave() {
-  const c = S.cur; if (!c || !isDirty()) return;
-  const text = c.text, rev = c.rev, full = joinNote(text, threadsToSave()); const body = c.crlf ? full.replace(/\n/g, '\r\n') : full;
-  const put = force => api('PUT', `/api/raw?path=${q(c.path)}`, body, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Expect-Mtime': String(c.mtime), ...(force ? { 'X-Force': '1' } : {}) });
+function saveNow() {
+  clearTimeout(saveTimer);
+  const run = async () => { for (const c of unsavedNotes()) await doSave(c); };
+  saveChain = saveChain.then(run, run); return saveChain;
+}
+const fileText = c => joinNote(c.text, c === S.cur ? threadsToSave() : c.threads);
+async function doSave(c) {
+  if (!isDirty(c) || S.pauseSaving) return;
+  const text = c.text, rev = c.rev, full = fileText(c), body = c.crlf ? full.replace(/\n/g, '\r\n') : full;
   try {
     let r;
-    try { r = await put(false); }
-    catch (e) {
-      if (e.status !== 409) throw e;
-      if (!confirm(`"${basename(c.path)}" was changed outside this app since you opened it.\n\nOverwrite it with your version?`)) { updateSaveStatus(); return; }
-      r = await put(true);
+    for (let i = 0; !r; i++) {
+      try { r = await api('PUT', `/api/raw?path=${q(c.path)}`, body, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Expect-Mtime': String(c.mtime) }); }
+      catch (e) { if (e.status !== 409 || i > 4) throw e; await keepOtherVersion(c, full); }
     }
-    c.mtime = (await r.json()).mtime; c.savedText = text; c.savedRev = rev;
-    const e = S.entries.get(c.path); if (e) e.mtime = c.mtime;
+    c.mtime = (await r.json()).mtime; c.savedText = text; c.savedRev = rev; c.disk = full;
+    if (!isDirty(c)) S.unsaved.delete(c.path);
+    if (c.failed) { c.failed = false; persistUnsaved(); toast(`Saved “${nameOf(c.path)}”`); }
+    const e = S.entries.get(c.path); if (e) e.mtime = c.mtime; else refresh(true, [rootOf(c.path)]);
     S.contents.set(c.path, text);
-  } catch (e) { toast('Save failed: ' + e.message, 5000); }
+  } catch (e) {
+    if (!c.failed) toast(`Couldn't save “${nameOf(c.path)}” yet: ${e.message}. Your edits are kept, and the app keeps trying.`, 8000);
+    c.failed = true; persistUnsaved();
+    clearTimeout(retryTimer); retryTimer = setTimeout(saveNow, RETRY_MS);
+  }
   updateSaveStatus();
 }
+// The file was changed by another app since we read it. Yours goes in the file; the other version is kept in a copy next to it.
+async function keepOtherVersion(c, mine) {
+  const r = await api('GET', rawURL(c.path)), raw = await r.text(), theirs = norm(raw), mtime = +r.headers.get('X-Mtime');
+  if (theirs !== c.disk && theirs !== mine) {
+    const d = new Date(), z = n => String(n).padStart(2, '0');
+    const base = `${nameOf(c.path)} (other version ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}`;
+    for (let i = 1; ; i++) {
+      const name = base + (i > 1 ? ` ${i}` : '') + ')';
+      try { await api('POST', '/api/create', { path: join(dirname(c.path), name + '.md'), content: raw }); }
+      catch (e) { if (e.status === 409 && i < 50) continue; throw e; }
+      toast(`“${nameOf(c.path)}” was also changed in another app. Your version is in the note; the other one is saved next to it as “${name}”.`, 12000);
+      refresh(true, [rootOf(c.path)]); break;
+    }
+  }
+  c.mtime = mtime; c.disk = theirs;
+}
+// Edits that can't be saved are also kept in the app's own storage, so closing the app doesn't lose them (saved like savePathSet).
+function persistUnsaved(list = unsavedNotes().filter(c => c.failed)) {
+  const all = list.map(c => ({ path: c.path, full: fileText(c), disk: c.disk, mtime: c.mtime, crlf: c.crlf }));
+  try {
+    for (const other of [false, true]) {
+      const k = key('unsaved', other ? ':' : ''), mine = all.filter(d => !!rootOf(d.path) === other);
+      if (mine.length) localStorage.setItem(k, JSON.stringify(mine)); else localStorage.removeItem(k);
+    }
+    for (const c of list) c.kept = c.text;
+  } catch (e) { console.warn('unsaved edits not stored', e); }
+}
+function restoreUnsaved() {
+  for (const d of [...readJSON(key('unsaved'), []), ...readJSON(key('unsaved', ':'), [])]) {
+    if (!d || typeof d.path !== 'string' || typeof d.full !== 'string' || S.unsaved.has(d.path)) continue;
+    S.unsaved.set(d.path, { path: d.path, ...splitNote(d.full), savedText: null, disk: d.disk, mtime: d.mtime, crlf: d.crlf, rev: 0, savedRev: 0, active: null, draft: null, replies: {}, failed: true });
+  }
+  if (S.unsaved.size) saveNow();
+}
 function updateSaveStatus() {
-  const el = $('#st-save'); if (!S.cur) { el.textContent = ''; return; }
-  const d = isDirty(); el.textContent = d ? '● Unsaved' : 'Saved'; el.classList.toggle('dirty', d);
+  const el = $('#st-save'), stuck = unsavedNotes().filter(c => c.failed), d = isDirty();
+  el.textContent = stuck.length ? `● Not saved yet: ${stuck.map(c => nameOf(c.path)).join(', ')}` : !S.cur ? '' : d ? '● Unsaved' : 'Saved';
+  el.classList.toggle('dirty', d || !!stuck.length);
+}
+// Changes made to the open note by OneDrive, an AI tool or another app show up here within a few seconds.
+const WATCH_MS = 2000;
+let watching = false, gone = 0;
+async function checkOpenNote() {
+  const c = S.cur; if (!c || watching || isDirty(c) || S.pauseSaving) return;
+  const { mtime, text } = c, same = () => S.cur === c && !isDirty(c) && c.mtime === mtime && c.text === text;
+  watching = true;
+  try {
+    const now = (await (await api('GET', '/api/stat?path=' + q(c.path))).json()).mtime; gone = 0;
+    if (now === mtime || !same()) return;
+    const r = await readNote(c.path); if (!same()) return;
+    keepDraftAnchor();
+    Object.assign(c, { text: r.text, savedText: r.text, disk: r.disk, mtime: r.mtime, crlf: r.crlf, threads: r.threads });
+    S.contents.set(c.path, r.text); const e = S.entries.get(c.path); if (e) e.mtime = r.mtime;
+    ED.setText(r.text); syncComments(true); renderComments(); if (S.mode === 'read') renderView(); renderOutline(); updateStats();
+  } catch (e) { if (e.status === 404 && ++gone === 3) refresh(true, [rootOf(c.path)]); }   // moved or deleted (some apps replace a file by deleting it first)
+  finally { watching = false; }
 }
 function updateStats() {
   if (!S.cur) return;
-  const sel = selectedText(), of = (n, total, what) => (sel ? n.toLocaleString() + ' of ' : '') + `${total.toLocaleString()} ${what}`;
-  $('#st-words').textContent = of(countWords(sel), countWords(S.cur.text), 'words') + ' · ' + of(sel.length, S.cur.text.length, 'characters');
+  const sel = selectedText(), of = (n, total, what) => (sel ? n.toLocaleString() + ' of ' : '') + `${total.toLocaleString()} ${what}${total === 1 ? '' : 's'}`;
+  $('#st-words').textContent = of(countWords(sel), countWords(S.cur.text), 'word') + ' · ' + of(sel.length, S.cur.text.length, 'character');
 }
 // something with a letter or digit in it, so list bullets, "##" and table lines don't count as words
 const countWords = text => (parseFrontmatter(text).body.match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
@@ -1846,7 +2075,185 @@ function initComments() {
   box.addEventListener('toggle', e => { if (e.target.matches('.c-resolved')) resolvedOpen = e.target.open; }, true);
 }
 
+/* ---------- new versions (desktop app) ---------- */
+const wantsUpdates = () => localStorage.getItem('mdv.updates') !== '0';
+async function checkForUpdate(asked = false) {
+  if (!asked && !wantsUpdates()) return;
+  let r; try { r = await (await api('GET', '/api/update' + (asked ? '?now=1' : ''))).json(); } catch (e) { if (asked) toast('Could not check for a new version: ' + e.message, 5000); return; }
+  const show = r.newer && (asked || localStorage.getItem('mdv.skipVersion') !== r.latest); $('#st-update').hidden = !show;
+  if (!show) { if (asked) toast(`You have the latest version (${r.current})`); return; }
+  $('#st-update').innerHTML = `Notes ${esc(r.latest)} is available <button data-up="get">See what's new</button><button data-up="skip" title="Don't show this again until the next version">${ICONS.close}</button>`;
+  $('#st-update').onclick = e => {
+    const act = e.target.closest('[data-up]')?.dataset.up; if (!act) return;
+    if (act === 'get') return window.open(r.url, '_blank', 'noopener');
+    localStorage.setItem('mdv.skipVersion', r.latest); $('#st-update').hidden = true;
+  };
+}
+function initUpdates() { if (!DESKTOP) return; setTimeout(checkForUpdate, 8000); setInterval(checkForUpdate, 12 * 3600 * 1000); }
+
+/* ---------- export, print and copy ----------
+   The note is rendered once more, into #print, which only shows on paper (see @media print). lib/export.js does the rest. */
+const DESKTOP = location.protocol === 'notes:';
+const US_PAPER = /-(US|CA|MX|PH|CO|CL|VE)\b/i.test(navigator.language);   // everywhere else uses A4
+let exporting = false;
+async function withRendered(path, fn, online = false) {   // online: wait for pictures from the internet too
+  if (exporting) return; exporting = true;
+  const box = $('#print');
+  try {
+    const c = S.cur?.path === path ? S.cur : S.unsaved.get(path) || await readNote(path), { body } = parseFrontmatter(c.text), title = nameOf(path);
+    box.innerHTML = '<div class="md"></div>'; const md = box.firstChild;
+    renderMarkdownInto(md, body, path, 0);
+    for (let i = 0; i < 60 && [...md.querySelectorAll('.embed-note')].some(e => !e.firstChild); i++) await new Promise(r => setTimeout(r, 50));
+    NoteExport.tidy(md);
+    if (!/^\s*# /.test(body)) { const h = document.createElement('h1'); h.className = 'inline-title'; h.textContent = title; md.prepend(h); }   // a note that starts with its own title doesn't need another
+    await Promise.race([Promise.all([...md.querySelectorAll('img')].filter(i => online || !/^https?:/i.test(i.src)).map(i => i.decode().catch(() => {}))), new Promise(r => setTimeout(r, 5000))]);   // (one on the internet may never load)
+    return await fn(md, title);
+  } catch (e) { console.error(e); toast('That didn\'t work: ' + e.message, 6000); }
+  finally { box.innerHTML = ''; exporting = false; }
+}
+async function savedAs(res) {
+  const r = await res.json(); if (r.cancelled) return;
+  toast(`Saved “${r.name}” in ${r.folder}`, 5000); refresh(true);
+}
+const exportPDF = path => withRendered(path, async (md, title) => {
+  if (!DESKTOP) return window.print();   // the browser's print window has "Save as PDF"
+  await savedAs(await api('POST', '/api/export-pdf', { path, name: title + '.pdf', letter: US_PAPER }));
+}, true);
+const exportWord = path => withRendered(path, async (md, title) => {
+  if (!window.JSZip) await loadScript('lib/jszip.min.js');
+  const file = await NoteExport.toDocx(md, { title, letter: US_PAPER }), name = title + '.docx';
+  if (DESKTOP) return savedAs(await fetch(`/api/export-file?path=${q(path)}&name=${q(name)}`, { method: 'POST', headers: { 'X-Token': TOKEN }, body: file }).then(async r => { if (!r.ok) throw new Error(await r.text()); return r; }));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+});
+const printNote = path => withRendered(path, () => window.print(), true);
+const copyNote = path => withRendered(path, async md => {
+  md.querySelector('.inline-title')?.remove();
+  const html = NoteExport.toHTML(md, await NoteExport.loadImages(md)), text = plainText(md);
+  await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+  toast('Copied. Paste it into Word, Google Docs or an email.');
+});
+// the note as plain text, without any Markdown: for boxes that take no formatting, such as online forms
+function plainText(md) {
+  const out = [], walk = (n, pad) => { for (const c of n.children) {
+    if (/^(UL|OL)$/.test(c.tagName)) { let i = c.start || 1; for (const li of c.children) { const own = li.cloneNode(true); own.querySelectorAll('ul,ol').forEach(x => x.remove()); const box = own.querySelector('input'); out.push(['li', pad + (box ? (box.checked ? '☑ ' : '☐ ') : c.tagName === 'OL' ? i++ + '. ' : '- ') + line(own)]); walk({ children: [...li.children].filter(x => /^(UL|OL)$/.test(x.tagName)) }, pad + '  '); } }
+    else if (c.tagName === 'TABLE') out.push(['p', [...c.querySelectorAll('tr')].map(r => [...r.children].map(line).join('\t')).join('\n')]);
+    else if (c.tagName === 'PRE') out.push(['p', c.textContent.trimEnd()]);
+    else if (/^(BLOCKQUOTE|DIV|DETAILS)$/.test(c.tagName) && !c.classList.contains('callout-title')) walk(c, pad);
+    else { const t = line(c); if (t) out.push(['p', t]); }
+  } };
+  const line = e => { const c = e.cloneNode(true); c.querySelectorAll('br').forEach(b => b.replaceWith('\n')); c.querySelectorAll('.katex').forEach(k => k.replaceWith(k.querySelector('annotation')?.textContent || k.textContent)); c.querySelectorAll('.callout-title > span:first-child').forEach(x => x.remove()); return c.textContent.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').trim(); };
+  walk(md, ''); return out.map(([k, t], i) => (i ? (k === 'li' && out[i - 1][0] === 'li' ? '\n' : '\n\n') : '') + t).join('');
+}
+// copied text, formatted: from Markdown (the editor) or from a selection in Reading view
+function markdownToHTML(text) {
+  const d = document.createElement('div'); renderMarkdownInto(d, text, S.cur ? S.cur.path : '', 1);
+  return NoteExport.toHTML(NoteExport.tidy(d));
+}
+function copyFromReading(e) {
+  const sel = getSelection(), md = $('#view .md'); if (!md || sel.isCollapsed || !sel.rangeCount || e.target.closest?.('.title-edit, input')) return;
+  const rg = sel.getRangeAt(0); if (!md.contains(rg.commonAncestorContainer)) return;
+  let d = document.createElement('div'); d.append(rg.cloneContents());
+  const up = rg.commonAncestorContainer, wrap = up.nodeType === 1 && /^(UL|OL|TBODY|THEAD|TABLE)$/.exec(up.tagName);   // items without their list, rows without their table
+  if (wrap && d.firstElementChild) { const w = document.createElement(/^[UO]L$/.test(wrap[0]) ? wrap[0] : 'table'); w.append(...d.childNodes); d.append(w); }
+  e.clipboardData.setData('text/html', NoteExport.toHTML(NoteExport.tidy(d))); e.clipboardData.setData('text/plain', sel.toString().replace(/\r?\n/g, '\r\n')); e.preventDefault();
+}
+const exportItems = path => [
+  { label: 'Export as PDF…', action: () => exportPDF(path) },
+  { label: 'Export as Word document…', action: () => exportWord(path) },
+];
+
+/* ---------- find in Reading view (Ctrl+F; the editor has its own, see findBox in editor.js) ---------- */
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const readFind = {
+  box: null, matches: [], at: -1, matchCase: false,
+  // text: search for this; near(range): is this the match to start from? (default: the first one on screen)
+  open(text = null, near = null) {
+    if (!this.box) this.build();
+    const sel = getSelection(), picked = !sel.isCollapsed && $('#view').contains(sel.anchorNode) ? sel.toString().trim() : '';
+    this.box.hidden = false; const input = this.box.querySelector('input');
+    if (text != null) input.value = text; else if (picked && !picked.includes('\n')) input.value = picked;
+    input.focus(); input.select(); this.search(near);
+  },
+  isOpen() { return !!this.box && !this.box.hidden; },
+  close() {
+    if (!this.isOpen()) return;
+    this.box.hidden = true; this.matches = []; this.at = -1; CSS.highlights?.delete('find'); CSS.highlights?.delete('find-current');
+  },
+  build() {
+    const b = this.box = document.createElement('div'); b.className = 'find-box read-find'; b.hidden = true;
+    const btn = (cls, title, icon) => `<button class="fb-btn ${cls}" title="${title}">${icon}</button>`, svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+    b.innerHTML = '<div class="fb-field"><input placeholder="Find in this note" aria-label="Find" spellcheck="false" autocomplete="off"><span class="fb-count"></span></div>'
+      + btn('fb-case', 'Match case', 'Aa') + btn('fb-prev', 'Previous match (Shift+Enter)', svg('m6 15 6-6 6 6')) + btn('fb-next', 'Next match (Enter)', svg('m6 9 6 6 6-6')) + btn('fb-close', 'Close (Esc)', svg('M6 6l12 12M18 6 6 18'));
+    $('#content').append(b);
+    b.addEventListener('input', () => this.search());
+    b.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });   // keep typing in the field
+    b.addEventListener('click', e => {
+      const c = e.target.closest('button')?.classList; if (!c) return;
+      if (c.contains('fb-case')) { this.matchCase = !this.matchCase; this.search(); } else if (c.contains('fb-prev')) this.step(-1); else if (c.contains('fb-next')) this.step(1); else this.close();
+    });
+    b.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); this.close(); }
+      else if (e.key === 'Enter' || e.key === 'F3') { e.preventDefault(); this.step(e.shiftKey ? -1 : 1); }
+    });
+  },
+  // every match in the note as shown, as ranges. A match can run across bold text or a link, but not from one block to the next.
+  ranges(text) {
+    const root = $('#view .md'), nodes = [], starts = []; let all = '', block = null; if (!root || !text) return [];
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, n => n.parentElement.closest('.katex-mathml, .fold-more, .fold-toggle') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    while (w.nextNode()) {
+      const n = w.currentNode, b = n.parentElement.closest('p,li,td,th,h1,h2,h3,h4,h5,h6,pre,blockquote,summary,.callout-title,.embed-title,.md');
+      if (b !== block) { all += '\n'; block = b; }
+      nodes.push(n); starts.push(all.length); all += n.data;
+    }
+    const at = (i, end) => { const k = lowerBound(starts.length, j => (end ? starts[j] >= i : starts[j] > i)) - 1; return [nodes[k], i - starts[k]]; };
+    const re = new RegExp(reEsc(text).replace(/\s+/g, '[^\\S\\n]+'), this.matchCase ? 'gu' : 'giu'), out = [];
+    for (const m of all.matchAll(re)) { const r = document.createRange(); r.setStart(...at(m.index, false)); r.setEnd(...at(m.index + m[0].length, true)); out.push(r); if (out.length >= 5000) break; }
+    return out;
+  },
+  search(near = null) {
+    this.matches = this.ranges(this.box.querySelector('input').value);
+    const top = $('#view').getBoundingClientRect().top; let i = near ? this.matches.findIndex(near) : -1;
+    if (i < 0) i = this.matches.findIndex(r => r.getBoundingClientRect().bottom > top);
+    this.at = this.matches.length ? Math.max(0, i) : -1; this.show();
+  },
+  step(by) {
+    if (this.matches.some(r => !r.startContainer.isConnected)) this.search();   // something was drawn again meanwhile
+    const n = this.matches.length; if (!n) return;
+    this.at = (this.at + by + n) % n; this.show();
+  },
+  show() {
+    const n = this.matches.length, cur = this.matches[this.at], text = this.box.querySelector('input').value;
+    this.box.querySelector('.fb-count').textContent = !text ? '' : n ? `${this.at + 1} of ${n}` : 'No matches';
+    this.box.classList.toggle('none', !!text && !n); this.box.querySelector('.fb-case').classList.toggle('on', this.matchCase);
+    for (const c of ['.fb-prev', '.fb-next']) this.box.querySelector(c).disabled = !n;
+    if (cur) {
+      const el = cur.startContainer.parentElement; addReadingFolds.reveal(el);
+      for (let d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+      const r = cur.getBoundingClientRect(), v = $('#view').getBoundingClientRect();
+      if (r.top < v.top + 60 || r.bottom > v.bottom - 40) $('#view').scrollTop += r.top - v.top - v.height / 3;
+    }
+    if (!window.Highlight) return;
+    const paint = (name, list, p) => { const h = new Highlight(...list); h.priority = p; CSS.highlights.set(name, h); };
+    paint('find', this.matches.filter(r => r !== cur), 1); paint('find-current', cur ? [cur] : [], 2);
+  },
+  // the note was drawn again: find everything again, and stay at the same match
+  refresh() { if (this.isOpen()) { const i = this.at; this.matches = this.ranges(this.box.querySelector('input').value); this.at = Math.min(Math.max(i, 0), this.matches.length - 1); this.show(); } },
+};
+function openFind() { if (!S.cur || S.active !== S.cur.path) return; if (S.mode === 'read') readFind.open(); else ED.find(); }
+
 /* ---------- search ---------- */
+// open a note at the match for term nearest to position at
+async function openAtMatch(path, term, at) {
+  await openPath(path); if (!S.cur || S.cur.path !== path || !term) return;
+  let hit = null; const text = S.cur.text;
+  for (const m of text.matchAll(new RegExp(reEsc(term), 'giu'))) if (!hit || Math.abs(m.index - at) < Math.abs(hit.index - at)) hit = m; else break;
+  if (!hit) return;
+  if (S.mode !== 'read') { ED.select(hit.index, hit.index + hit[0].length); return; }
+  // where that is in the rendered note
+  const dom = domLetters($('#view .md')), { src, base } = readingSource(), a = hit.index - base, b = a + hit[0].length;
+  const m = matchLetters(src.s, lowerBound(src.s.length, i => src.from[i] >= a), lowerBound(src.s.length, i => src.to[i] > b), dom.s);
+  readFind.open(term, m ? r => r.comparePoint(dom.nodes[m[0]], dom.from[m[0]]) <= 0 : null);
+}
 function runSearch() {
   const out = $('#search-results');
   const qs = $('#search-input').value.trim().toLowerCase();
@@ -1857,14 +2264,14 @@ function runSearch() {
     const text = S.contents.get(f.path) || ''; const lt = text.toLowerCase(); const ln = show(f.path).toLowerCase();
     if (!terms.every(t => lt.includes(t) || ln.includes(t))) continue;
     const nameHit = terms.every(t => f.name.toLowerCase().includes(t));
-    const snips = []; let count = 0, idx = lt.indexOf(terms[0]);
-    while (idx >= 0) { count++; if (snips.length < 3) snips.push(idx); idx = lt.indexOf(terms[0], idx + terms[0].length); }
-    res.push({ f, nameHit, count, snips: snips.map(i => text.slice(Math.max(0, i - 50), i + 90).replace(/\n+/g, ' ')), lead: snips.map(i => i > 50) });
+    const snips = [], t0 = terms.find(t => lt.includes(t)) || terms[0]; let count = 0, idx = lt.indexOf(t0);
+    while (idx >= 0) { count++; if (snips.length < 3) snips.push(idx); idx = lt.indexOf(t0, idx + t0.length); }
+    res.push({ f, nameHit, count, t0, at: snips, snips: snips.map(i => text.slice(Math.max(0, i - 50), i + 90).replace(/\n+/g, ' ')), lead: snips.map(i => i > 50) });
   }
   res.sort((a, b) => (b.nameHit - a.nameHit) || (b.count - a.count));
   const hl = s => { let h = esc(s); for (const t of terms) h = h.replace(new RegExp(esc(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`); return h; };
   out.innerHTML = `<div class="search-meta">${res.length} note${res.length === 1 ? '' : 's'}${S.indexed ? '' : ' (still indexing…)'}</div>` +
-    res.slice(0, 200).map(r => `<div class="search-result" data-path="${esc(r.f.path)}"><div class="sr-name">${hl(r.f.name)}</div><div class="sr-path">${esc(show(dirname(r.f.path)))}</div>${r.snips.map((s, i) => `<div class="sr-snip">${r.lead[i] ? '…' : ''}${hl(s)}…</div>`).join('')}</div>`).join('');
+    res.slice(0, 200).map(r => `<div class="search-result" data-path="${esc(r.f.path)}" data-term="${esc(r.t0)}" data-at="${r.at[0] ?? ''}"><div class="sr-name">${hl(r.f.name)}</div><div class="sr-path">${esc(show(dirname(r.f.path)))}</div>${r.snips.map((s, i) => `<div class="sr-snip" data-at="${r.at[i]}">${r.lead[i] ? '…' : ''}${hl(s)}…</div>`).join('')}</div>`).join('');
 }
 function showSidePanel(which) {
   document.body.classList.remove('no-left'); localStorage.setItem('mdv.noLeft', '0');
@@ -1879,7 +2286,9 @@ function remapPath(from, to) {
   const m = p => p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p;
   if (S.cur) S.cur.path = m(S.cur.path);
   if (S.active) S.active = m(S.active);
-  S.history = S.history.map(m); S.recent = S.recent.map(m);
+  S.unsaved = new Map([...S.unsaved].map(([k, c]) => { c.path = m(k); return [c.path, c]; }));
+  for (const t of S.tabs) { if (t.path) t.path = m(t.path); t.history = t.history.map(m); if (t.snap) t.snap.path = m(t.snap.path); }
+  S.closedTabs = S.closedTabs.map(m); S.recent = S.recent.map(m);
   S.expanded = new Set([...S.expanded].map(m)); saveExpanded();
   const ng = {};   // groups follow their items; an item moved to another folder leaves its group
   for (const [d, gs] of Object.entries(S.groups)) { const nd = m(d); ng[nd] = gs.map(g => ({ ...g, items: g.items.map(m).filter(p => dirname(p) === nd) })); }
@@ -1891,19 +2300,19 @@ function remapPath(from, to) {
   if (S.active) localStorage.setItem(key('last'), S.active);
 }
 async function afterPathChange(roots) {
-  await refresh(true, roots); renderTree(); updateCounts();
-  if (S.cur && S.files.has(S.cur.path)) { setCrumbs(S.cur.path, S.files.get(S.cur.path).name); ED.refresh(); }
+  await refresh(true, roots); renderTree(); updateCounts(); tabsChanged();
+  if (S.cur && S.files.has(S.cur.path)) { setCrumbs(S.cur.path, nameOf(S.cur.path)); ED.refresh(); }
   else if (S.active && S.entries.has(S.active)) showFile(S.entries.get(S.active));
 }
-async function createNote(dirPath, name, content = '') {
+async function createNote(dirPath, name, content = '', opts = {}) {
   const clean = sanitizeName(stripMd(name)); if (!clean) return;
   const p = join(dirPath, clean + '.md');
-  if (S.entries.has(p)) return openNote(p);
+  if (S.entries.has(p)) return openPath(p, opts);
   try {
     await api('POST', '/api/create', { path: p, content });
     await refresh(true, [rootOf(p)]); renderTree();
     S.contents.set(p, content);
-    await openNote(p); setMode('live'); ED.goTo(ED.text().length); ED.focus();
+    await openPath(p, opts); setMode('live'); ED.goTo(ED.text().length); ED.focus();
   } catch (e) { toast('Could not create note: ' + e.message); }
 }
 async function newNote(dirPath) {
@@ -1925,7 +2334,7 @@ async function newFolder(parent) {
 // Each move or rename is one undo step (Ctrl+Z), however many files it moved. Deleting isn't undoable here: it goes to the Recycle Bin.
 async function doMoves(pairs) {
   pairs = pairs.filter(([f, t]) => f !== t);
-  if (S.cur && pairs.some(([f]) => S.cur.path === f || S.cur.path.startsWith(f + '/'))) await saveNow();
+  if (unsavedNotes().some(c => pairs.some(([f]) => isIn(c.path, f)))) await saveNow();
   const done = []; let err = null;
   for (const [from, to] of pairs) {
     try { await api('POST', '/api/rename', { from, to }); remapPath(from, to); done.push([from, to]); }
@@ -2052,6 +2461,14 @@ async function movePickerSubmit() {
   if (dir == null) return;
   await moveInto(paths, dir); $('#tree').focus();
 }
+async function trash(path) {
+  if (unsavedNotes().some(c => isIn(c.path, path))) await saveNow();   // so the Recycle Bin has your latest version
+  await saveChain;                                                     // a save still under way would bring the file back
+  await api('POST', '/api/trash', { path });
+  for (const p of [...S.unsaved.keys()]) if (isIn(p, path)) S.unsaved.delete(p);
+  persistUnsaved();
+  removeTabs(S.tabs.filter(t => t.path && isIn(t.path, path)));
+}
 async function deleteMany(paths) {
   paths = topLevel(paths);
   if (paths.length === 1) return deletePath(paths[0]);
@@ -2059,9 +2476,7 @@ async function deleteMany(paths) {
   if (!ok) return;
   let failed = 0;
   for (const path of paths) {
-    if (S.cur && (S.cur.path === path || S.cur.path.startsWith(path + '/'))) { clearTimeout(saveTimer); S.cur = null; }
-    try { await api('POST', '/api/trash', { path }); } catch { failed++; continue; }
-    if (S.active && (S.active === path || S.active.startsWith(path + '/'))) { S.active = null; showEmpty(); }
+    try { await trash(path); } catch { failed++; continue; }
     forgetInGroups(path);
   }
   saveGroups(); S.sel.clear();
@@ -2088,10 +2503,8 @@ async function deletePath(path) {
   const count = isDir ? [...S.entries.keys()].filter(p => p.startsWith(path + '/')).length : 0;
   const ok = await askConfirm(`Move “${basename(path)}” to the Recycle Bin?` + (isDir && count ? `<br>This folder contains ${count} item${count === 1 ? '' : 's'}.` : '') + '<br><span style="color:var(--faint)">You can restore it from the Recycle Bin.</span>', 'Delete');
   if (!ok) return;
-  if (S.cur && (S.cur.path === path || S.cur.path.startsWith(path + '/'))) { clearTimeout(saveTimer); S.cur = null; }
-  try { await api('POST', '/api/trash', { path }); }
+  try { await trash(path); }
   catch (e) { toast('Could not delete: ' + e.message, 5000); return; }
-  if (S.active && (S.active === path || S.active.startsWith(path + '/'))) { S.active = null; showEmpty(); }
   forgetInGroups(path); saveGroups();
   await refresh(true, [rootOf(path)]); renderTree(); toast('Moved to the Recycle Bin');
 }
@@ -2118,9 +2531,9 @@ function askConfirm(html, okLabel = 'OK') {
     openModalBase({ title: html, input: false, buttons: `<button class="small-btn" data-ans="0">Cancel</button><button class="small-btn primary" data-ans="1">${esc(okLabel)}</button>` });
   });
 }
-function openSwitcher() {
-  modal = { mode: 'switch', sel: 0, items: [] };
-  openModalBase({ placeholder: 'Find or create a note…', hint: '<span class="kbd">↑↓</span> navigate &nbsp; <span class="kbd">↵</span> open &nbsp; <span class="kbd">shift ↵</span> create' });
+function openSwitcher(newTab = false) {
+  modal = { mode: 'switch', sel: 0, items: [], newTab };
+  openModalBase({ placeholder: newTab ? 'Find or create a note to open in a new tab…' : 'Find or create a note…', hint: '<span class="kbd">↑↓</span> navigate &nbsp; <span class="kbd">↵</span> open &nbsp; ' + (newTab ? '' : '<span class="kbd">ctrl ↵</span> open in a new tab &nbsp; ') + '<span class="kbd">shift ↵</span> create' });
   updateSwitcher();
 }
 function updateSwitcher() {
@@ -2147,11 +2560,12 @@ function drawSwitcher(qs) {
   list.innerHTML = modal.items.map((f, i) => `<div class="m-item${i === modal.sel ? ' sel' : ''}" data-i="${i}"><div>${esc(f.name)}</div><div class="m-path">${esc(show(dirname(f.path)) || '/')}</div></div>`).join('');
   list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
-async function switcherSubmit(create) {
+async function switcherSubmit(create, newTab = false) {
+  newTab ||= modal.newTab;
   const qs = $('#modal-input').value.trim(); const item = modal.items[modal.sel];
   closeModal();
-  if ((create || !item) && qs) await createNote(S.active ? dirname(S.active) : '', qs);
-  else if (item) await openNote(item.path);
+  if ((create || !item) && qs) await createNote(S.active ? dirname(S.active) : '', qs, '', { newTab });
+  else if (item) await openPath(item.path, { newTab });
 }
 
 /* ---------- menus ---------- */
@@ -2173,8 +2587,10 @@ function fileMenu(path) {
   return [
     ...groupItemsFor(path), '-',
     { label: 'Open', action: () => openPath(path) },
+    { label: 'Open in a new tab  (middle-click)', action: () => openPath(path, { newTab: true }) },
     { label: 'Open in default app', action: () => openExternal(path) },
     { label: 'Show in File Explorer', action: () => reveal(path) },
+    ...(e?.isMd ? ['-', ...exportItems(path)] : []),
     '-',
     { label: 'New note in this folder', action: () => newNote(dirname(path)) },
     { label: 'Rename…  (F2)', action: () => renamePath(path) },
@@ -2220,17 +2636,17 @@ function otherMenu(id) {
 }
 
 /* ---------- history ---------- */
-function goBack() { while (S.hpos > 0) { const p = S.history[--S.hpos]; if (S.entries.has(p)) return openPath(p, { push: false }); } }
-function goFwd() { while (S.hpos < S.history.length - 1) { const p = S.history[++S.hpos]; if (S.entries.has(p)) return openPath(p, { push: false }); } }
+function goBack() { const t = S.tab; while (t.hpos > 0) { const p = t.history[--t.hpos]; if (S.entries.has(p)) return openPath(p, { push: false, tab: t }); } }
+function goFwd() { const t = S.tab; while (t.hpos < t.history.length - 1) { const p = t.history[++t.hpos]; if (S.entries.has(p)) return openPath(p, { push: false, tab: t }); } }
 
 /* ---------- link clicks + tasks ---------- */
-function followLink(a) {
+function followLink(a, newTab = false) {
   if (a.dataset.unresolved) {
     askText('Create note?', basename(a.dataset.href)).then(n => { if (n) createNote(S.cur ? dirname(S.cur.path) : '', n); });
     return;
   }
   if (!a.dataset.href) return;
-  openPath(a.dataset.href, { sub: a.dataset.sub || '' });
+  openPath(a.dataset.href, { sub: a.dataset.sub || '', newTab });
 }
 function toggleTask(idx) {
   const re = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/gm; let i = 0;
@@ -2306,7 +2722,7 @@ function init() {
   if (!window.MdEditor) { document.body.innerHTML = '<p style="padding:30px">The editor (lib/editor.js) failed to load.</p>'; return; }
   ED = makeEditor(); if (S.source) ED.setLive(false);
   applyMode(); $('#btn-mode').hidden = true;
-  initComments();
+  initComments(); initTabs(); initUpdates();
   const sw = localStorage.getItem('mdv.sidebarW'); if (sw) document.documentElement.style.setProperty('--sidebar-w', sw);
   if (localStorage.getItem('mdv.noRight') === '1') document.body.classList.add('no-right');
   if (localStorage.getItem('mdv.noLeft') === '1') document.body.classList.add('no-left');
@@ -2336,12 +2752,20 @@ function init() {
       { label: 'Collapse all folders', action: () => { S.expanded.clear(); saveExpanded(); renderTree(); } },
       { label: S.others.length ? 'Rescan folders' : 'Rescan folder', action: async () => { await refresh(false); toast('Rescanned', 1500); } },
       '-',
+      ...(DESKTOP ? [{ label: 'Tell me when there\'s a new version', checked: wantsUpdates(), action: () => { localStorage.setItem('mdv.updates', wantsUpdates() ? '0' : '1'); if (wantsUpdates()) checkForUpdate(true); else $('#st-update').hidden = true; } },
+        { label: 'Check for a new version now', action: () => checkForUpdate(true) }, '-'] : []),
       { label: 'Change main folder…', action: changeFolder },
       { label: 'Add another folder…', action: addOther },
       { label: 'Open main folder in File Explorer', action: () => reveal('') },
     ]);
   };
   $('#btn-back').onclick = goBack; $('#btn-fwd').onclick = goFwd;
+  set('#btn-export', 'export');
+  $('#btn-export').onclick = e => {
+    e.stopPropagation(); const path = S.cur?.path; if (!path) return;
+    menuAt($('#btn-export'), [...exportItems(path), { label: 'Print…  (Ctrl+P)', action: () => printNote(path) }, '-', { label: 'Copy for Word or Google Docs', action: () => copyNote(path) }]);
+  };
+  $('#view').addEventListener('copy', copyFromReading);
   $('#btn-mode').onclick = () => setMode(S.mode === 'read' ? 'live' : 'read');
   $('#btn-right').onclick = () => { document.body.classList.toggle('no-right'); localStorage.setItem('mdv.noRight', document.body.classList.contains('no-right') ? '1' : '0'); };
   $('#filter').oninput = renderTree;
@@ -2377,6 +2801,8 @@ function init() {
       saveExpanded(); renderTree();
     } else if (row.dataset.path !== S.active) openPath(row.dataset.path);
   });
+  tree.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+  tree.addEventListener('auxclick', e => { const p = e.button === 1 && e.target.closest('.tree-item.file')?.dataset.path; if (p) openPath(p, { newTab: true }); });
   tree.addEventListener('dblclick', e => {
     const row = e.target.closest('.tree-item.file:not(.hidden-row)'); if (!row) return;
     const ent = S.entries.get(row.dataset.path);
@@ -2438,7 +2864,9 @@ function init() {
   });
   document.addEventListener('dragend', () => { clearDrop(); dragPath = null; dragPaths = []; dragGroup = null; });
 
-  $('#search-results').addEventListener('click', e => { const r = e.target.closest('.search-result'); if (r) openNote(r.dataset.path); });
+  $('#search-results').addEventListener('click', e => { const r = e.target.closest('.search-result'); if (r) openAtMatch(r.dataset.path, r.dataset.at && r.dataset.term, +(e.target.closest('.sr-snip') || r).dataset.at); });
+  $('#search-results').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+  $('#search-results').addEventListener('auxclick', e => { const r = e.target.closest('.search-result'); if (r && e.button === 1) openPath(r.dataset.path, { newTab: true }); });
 
   $('#outline').addEventListener('click', e => {
     const r = e.target.closest('.outline-item'); if (!r) return;
@@ -2453,10 +2881,11 @@ function init() {
   });
   $('#view').addEventListener('click', e => {
     const a = e.target.closest('a'); if (!a) return;
-    if (a.classList.contains('internal-link')) { e.preventDefault(); followLink(a); }
+    if (a.classList.contains('internal-link')) { e.preventDefault(); followLink(a, e.ctrlKey || e.metaKey); }
     else if ((a.getAttribute('href') || '').startsWith('#')) { e.preventDefault(); scrollToHeading(safeDecode(a.getAttribute('href').slice(1))); }
     else if (!/^[a-z][a-z0-9+.-]*:/i.test(a.getAttribute('href') || '')) { e.preventDefault(); toast(notFoundMsg(safeDecode(a.getAttribute('href') || ''), S.cur?.path), 5000); }   // a link to a file that isn't listed
   });
+  $('#view').addEventListener('auxclick', e => { const a = e.target.closest('a.internal-link'); if (a && e.button === 1) { e.preventDefault(); followLink(a, true); } });
   $('#view').addEventListener('change', e => { if (e.target.matches('input[type=checkbox][data-idx]')) toggleTask(+e.target.dataset.idx); });
   $('#fileview').addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b || !S.active) return;
@@ -2476,7 +2905,7 @@ function init() {
   $('#modal-input').addEventListener('keydown', e => {
     if (!modal) return;
     if (e.key === 'Escape') { e.preventDefault(); closeModal(null); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (modal.mode === 'text') closeModal($('#modal-input').value.trim()); else if (modal.mode === 'switch') switcherSubmit(e.shiftKey); else if (modal.mode === 'move') movePickerSubmit(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (modal.mode === 'text') closeModal($('#modal-input').value.trim()); else if (modal.mode === 'switch') switcherSubmit(e.shiftKey, e.ctrlKey || e.metaKey); else if (modal.mode === 'move') movePickerSubmit(); }
     else if ((modal.mode === 'switch' || modal.mode === 'move') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault(); const n = modal.items.length; if (!n) return;
       modal.sel = (modal.sel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; if (modal.mode === 'move') drawMovePicker(); else drawSwitcher($('#modal-input').value.trim());
@@ -2509,9 +2938,11 @@ function init() {
     if (inTree && e.key === 'Escape' && S.sel.size) { clearSel(); return; }
     if (inTree && e.key === 'Delete') { const t = keyTargets(); if (t.length) { e.preventDefault(); deleteMany(t); } return; }
     if (inTree && mod && k === 'a') { e.preventDefault(); S.sel = new Set(visibleKeys()); renderTree(); return; }
-    if (mod && k === 'o') { e.preventDefault(); openSwitcher(); }
+    if (mod && k === 'f' && !e.shiftKey && !e.altKey && !modal) { e.preventDefault(); openFind(); }
+    else if (mod && k === 'o') { e.preventDefault(); openSwitcher(); }
     else if (mod && e.shiftKey && k === 'f') { e.preventDefault(); showSidePanel('search'); }
     else if (mod && k === 'e') { e.preventDefault(); setMode(S.mode === 'read' ? 'live' : 'read'); }
+    else if (mod && k === 'p' && !e.shiftKey) { e.preventDefault(); if (S.cur) printNote(S.cur.path); }
     else if (mod && k === 's') { e.preventDefault(); saveNow(); }
     else if (mod && k === 'n') { e.preventDefault(); newNote(); }
     else if (mod && e.key === '\\') { e.preventDefault(); toggleLeft(); }
@@ -2521,20 +2952,12 @@ function init() {
 
   // pick up changes made in File Explorer, OneDrive or Obsidian when the window regains focus
   window.addEventListener('focus', async () => {
+    checkOpenNote();
     if (!S.scans) await refresh(true);   // (a scan of a big folder may still be running)
-    const c = S.cur; if (!c || isDirty() || S.active !== c.path) return;
-    const e = S.entries.get(c.path); if (!e || e.mtime === c.mtime) return;
-    try {
-      const r = await readNote(c.path);
-      if (S.cur === c && !isDirty()) {
-        keepDraftAnchor();
-        Object.assign(c, { text: r.text, savedText: r.text, mtime: r.mtime, crlf: r.crlf, threads: r.threads });
-        S.contents.set(c.path, r.text);
-        ED.setText(r.text); syncComments(true); renderComments(); if (S.mode === 'read') renderView(); renderOutline(); updateStats();
-      }
-    } catch {}
   });
-  window.addEventListener('beforeunload', e => { if (isDirty()) { saveNow(); e.preventDefault(); e.returnValue = ''; } });
+  setInterval(checkOpenNote, WATCH_MS);
+  // closing waits until everything is saved, or, if a file can't be saved, until the edits are kept for next time (persistUnsaved)
+  window.addEventListener('beforeunload', e => { if (unsavedNotes().some(c => !c.failed || c.kept !== c.text)) { saveNow(); e.preventDefault(); e.returnValue = ''; } });
 
   start();
 }

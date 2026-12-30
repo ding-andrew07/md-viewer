@@ -14,7 +14,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, 'config.json')
 PORT = 8777   # (--port N to change, for testing)
-VERSION = 3   # bump when this file changes, so a newer launch replaces an older helper that is still running
+VERSION = 4   # bump when this file changes, so a newer launch replaces an older helper that is still running
 UPLOAD_EXTS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif'}
 MAX_UPLOAD = 50 * 1024 * 1024
 TOKEN = secrets.token_urlsafe(24)
@@ -189,6 +189,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not os.path.isdir(r): return self.send(404, {'error': f'Folder not found: {r}'})
                 if rel: return self.send(200, {'entries': scan(r, not any(o['id'] == rel and o['all'] for o in state['others']))})
                 return self.send(200, {'root': r, 'rootName': os.path.basename(r) or r, 'others': list_others(), 'entries': scan(r)})
+            if path == '/api/stat':   # when was this file last changed?
+                p = resolve(rel)
+                return self.send(200, {'mtime': mtime(p)}) if os.path.isfile(p) else self.send(404, 'not found', 'text/plain')
             if path == '/api/raw':
                 p = resolve(rel)
                 if not os.path.isfile(p): return self.send(404, 'not found', 'text/plain')

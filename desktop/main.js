@@ -2,7 +2,7 @@
    The page (web/index.html) is the same one the browser version uses. Instead of a local web server, the page is served
    from a private notes://app address that only this app's window can load, and the same /api/... requests are answered here:
    listing the notes folder, reading and saving notes, pasted images, rename/move, Recycle Bin, open in default app. */
-const { app, BrowserWindow, protocol, shell, dialog, Menu, screen } = require('electron');
+const { app, BrowserWindow, protocol, shell, dialog, Menu, net, screen } = require('electron');
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), crypto = require('crypto');
 const { Readable } = require('stream');
 
@@ -37,7 +37,8 @@ function devRebuild() {
   const problems = [];
   try { // rebuild the editor bundle if its source is newer
     const src = path.join(__dirname, '..', 'editor-src'), out = path.join(__dirname, '..', 'lib', 'editor.js');
-    if (fs.existsSync(src) && fs.statSync(path.join(src, 'editor.js')).mtimeMs > (fs.existsSync(out) ? fs.statSync(out).mtimeMs : 0))
+    const newest = () => Math.max(...fs.readdirSync(src).filter(f => f.endsWith('.js')).map(f => fs.statSync(path.join(src, f)).mtimeMs));
+    if (fs.existsSync(src) && newest() > (fs.existsSync(out) ? fs.statSync(out).mtimeMs : 0))
       require('child_process').execSync('npm run build', { cwd: src, stdio: 'pipe', windowsHide: true });
   } catch (e) { problems.push('Building the editor failed, so the previous editor is used:\n' + String(e.stderr || e.message).slice(0, 1500)); }
   try { delete require.cache[require.resolve('./build-web.js')]; require('./build-web.js')(); }
@@ -150,6 +151,31 @@ async function sendFile(p, req, extra = {}) {
   return reply(200, await fsp.readFile(p), type, headers);
 }
 
+/* ---------- new versions ----------
+   Asks GitHub for the latest release's number. Nothing about you or your notes is sent. */
+const REPO = 'ding-andrew07/md-viewer';
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+async function latestVersion() {
+  const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Notes' }, credentials: 'omit', signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error('GitHub answered ' + r.status);
+  const m = /^v?(\d+\.\d+\.\d+)$/.exec((await r.json()).tag_name || ''); if (!m) throw new Error('no version number');
+  return m[1];
+}
+
+/* ---------- exporting a note ---------- */
+async function askWhere(note, name) {
+  const ext = path.extname(name).slice(1); if (!/^(pdf|docx)$/.test(ext)) throw new Refused('not a PDF or Word file');
+  const suggested = path.join(path.dirname(resolveRel(note)), path.basename(name));
+  if (SELFTEST) return suggested;
+  const r = await dialog.showSaveDialog(win, { title: 'Export', defaultPath: suggested, filters: [{ name: ext === 'pdf' ? 'PDF' : 'Word document', extensions: [ext] }] });
+  return r.canceled ? null : r.filePath;
+}
+async function saveExport(p, data) {
+  try { await fsp.writeFile(p, data); }
+  catch (e) { return reply(500, /^(EBUSY|EPERM|EACCES)$/.test(e.code) ? `“${path.basename(p)}” can't be replaced. Is it open in another app?` : e.message); }
+  return reply(200, { name: path.basename(p), folder: path.basename(path.dirname(p)) || path.dirname(p) });
+}
+
 let INDEX = null, CSP = '';
 async function handle(req) {
   const u = new URL(req.url); const route = u.pathname; const method = req.method;
@@ -183,10 +209,20 @@ async function handle(req) {
         const entries = await scan(r);
         return reply(200, { root: r, rootName: path.basename(r) || r, others: listOthers(), entries });
       }
+      if (route === '/api/stat') { // when was this file last changed?
+        const p = resolveRel(rel); if (!fs.existsSync(p)) return reply(404, 'not found');
+        return reply(200, { mtime: Number(await mtime(p)) });
+      }
       if (route === '/api/raw') {
         const p = resolveRel(rel);
         if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return reply(404, 'not found');
         return sendFile(p, req);
+      }
+      if (route === '/api/update') { // from source or in a test, only when asked (?now=1)
+        const current = app.isPackaged ? app.getVersion() : require('./package.json').version;
+        if ((DEV || SELFTEST) && !u.searchParams.get('now')) return reply(200, { current });
+        const v = await latestVersion();
+        return reply(200, { current, latest: v, newer: newer(v, current), url: `https://github.com/${REPO}/releases/tag/v${v}` });
       }
       if (route === '/api/md-all') {
         const out = {}, base = rel ? rel + '/' : '';
@@ -210,6 +246,10 @@ async function handle(req) {
     }
 
     if (method !== 'POST') return reply(405, 'method not allowed');
+    if (route === '/api/export-file') { // a Word document the page has made
+      const p = await askWhere(rel, u.searchParams.get('name')); if (!p) return reply(200, { cancelled: true });
+      return saveExport(p, Buffer.from(await req.arrayBuffer()));
+    }
     if (route === '/api/upload') { // pasted/dropped image; never overwrites
       const p = resolveRel(rel);
       if (!UPLOAD_EXTS.has(path.extname(p).toLowerCase())) return reply(400, { error: 'only images can be uploaded' });
@@ -222,6 +262,12 @@ async function handle(req) {
     }
     let b; try { b = JSON.parse(Buffer.from(await req.arrayBuffer()).toString('utf8') || '{}'); } catch { return reply(400, 'bad request'); }
     const need = k => { if (b[k] === undefined) throw Object.assign(new Error(`missing '${k}'`), { code400: true }); return b[k]; };
+    if (route === '/api/export-pdf') { // the page has put the note in #print, which is all that shows on paper
+      const p = await askWhere(need('path'), need('name')); if (!p) return reply(200, { cancelled: true });
+      const wc = win.webContents, zoom = wc.getZoomLevel(); // zooming the app shouldn't change the PDF
+      try { wc.setZoomLevel(0); return saveExport(p, await wc.printToPDF({ pageSize: b.letter ? 'Letter' : 'A4', printBackground: true, preferCSSPageSize: false, margins: { top: .87, bottom: .87, left: .87, right: .87 }, generateTaggedPDF: true, generateDocumentOutline: true })); }
+      finally { wc.setZoomLevel(zoom); }
+    }
     if (route === '/api/create') {
       const p = resolveRel(need('path'));
       if (fs.existsSync(p)) return reply(409, { error: 'already exists' });
@@ -251,7 +297,8 @@ async function handle(req) {
     if (route === '/api/trash') {
       const p = resolveRel(need('path'));
       if (isBase(b.path)) return reply(403, { error: 'refusing to delete the whole folder' });
-      await shell.trashItem(p);
+      if (SELFTEST && TEST_ROOT) await fsp.rm(p, { recursive: true }); // a test's own files don't belong in the Recycle Bin
+      else await shell.trashItem(p);
       return reply(200, { ok: !fs.existsSync(p) });
     }
     if (route === '/api/pick-root') {
@@ -360,6 +407,7 @@ function runSelfTest(wc) {
     let result;
     try { await new Promise(r => setTimeout(r, 1500)); result = await wc.executeJavaScript(fs.readFileSync(SELFTEST, 'utf8')); }
     catch (e) { result = { error: String(e && e.message || e) }; }
+    try { await wc.capturePage(); await new Promise(r => setTimeout(r, 300)); } catch {} // a hidden window draws late: the first picture would be old
     try { fs.writeFileSync(SELFTEST + '.png', (await wc.capturePage()).toPNG()); } catch {}
     fs.writeFileSync(SELFTEST + '.out.json', JSON.stringify({ result, consoleErrors: logs }, null, 1));
     app.quit();

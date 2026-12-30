@@ -6,8 +6,10 @@ import { EditorView, Decoration, WidgetType, keymap, drawSelection, dropCursor, 
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentUnit, codeFolding, foldService, foldEffect, unfoldEffect, foldedRanges, foldKeymap } from '@codemirror/language';
 import { markdown, markdownLanguage, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
-import { search, searchKeymap, SearchQuery, setSearchQuery, getSearchQuery, findNext, findPrevious, replaceNext, replaceAll, closeSearchPanel } from '@codemirror/search';
+import { search, searchKeymap, SearchQuery, setSearchQuery, getSearchQuery, findNext, findPrevious, replaceNext, replaceAll, openSearchPanel, closeSearchPanel } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
+import { htmlToMarkdown } from './paste.js';
+export { htmlToMarkdown };
 
 let H = {}; // hooks supplied by the page (rendering, link resolution, navigation)
 
@@ -408,6 +410,8 @@ function buildDecorations(state) {
         mark(from, to, 'cm-inline-code');
         if (!isActive(from)) for (const cm of node.getChildren('CodeMark')) hide(cm.from, cm.to);
         return false;
+      case 'Escape': // \* shows as *
+        if (!isActive(from)) hide(from, from + 1); return;
       case 'EmphasisMark': case 'StrikethroughMark':
         if (!isActive(from)) hide(from, to); return;
       case 'Link': {
@@ -727,9 +731,12 @@ async function insertImages(view, files, at) {
 }
 const imageInput = EditorView.domEventHandlers({
   paste(e, view) {
-    const files = imageFiles(e.clipboardData); if (!files.length) return false;
+    const rich = richText(e.clipboardData, view.state);
+    if (rich) { e.preventDefault(); insertBlocks(view, rich); if (rich.lostImages && H.lostImages) H.lostImages(rich.lostImages); return true; }
+    const files = imageFiles(e.clipboardData); if (!files.length || e.clipboardData.getData('text/plain').trim()) return false; // (Excel and Word add a picture of the text)
     e.preventDefault(); insertImages(view, files, null); return true;
   },
+  copy: (e, view) => copyRich(e, view), cut: (e, view) => copyRich(e, view, true),
   drop(e, view) {
     const files = imageFiles(e.dataTransfer); if (!files.length) return false;
     e.preventDefault();
@@ -737,6 +744,55 @@ const imageInput = EditorView.domEventHandlers({
     insertImages(view, files, pos == null ? view.state.selection.main.head : pos); return true;
   },
 });
+
+/* ---------------- pasting and copying formatted text ----------------
+   Text from Word, Google Docs or a web page comes with its formatting as HTML, which becomes Markdown (see paste.js).
+   Ctrl+Shift+V pastes only the text: the browser then leaves the HTML out. Copied text goes out both ways: as Markdown, for
+   plain text boxes and for this editor, and as formatted text for apps such as Word. */
+const OWN = 'text/x-notes-markdown';
+function richText(data, state) {
+  const html = data && data.getData('text/html'), plain = data ? data.getData('text/plain') : '';
+  if (!html || [...data.types].some(x => x === OWN || x === 'vscode-editor-data')) return null;
+  const { main } = state.selection, { kind } = lineInfo(state);
+  if (kind[state.doc.lineAt(main.from).number] === CODE || kind[state.doc.lineAt(main.to).number] === CODE) return null; // in code, maths or properties
+  let r; try { r = htmlToMarkdown(html, serializeTable); } catch (e) { console.error('paste', e); return null; }
+  if (imageFiles(data).length && r.blocks.every(b => /^!\[[^\]]*\]\([^)]*\)$/.test(b.md))) return null; // a picture copied from a web page: save the picture itself
+  // nothing but text, and that text is Markdown: someone copied Markdown from a web page
+  if (!r.blocks.length || (!r.formatted && (r.blocks.length < 2 || /^(#{1,6} |[-*+] |\d+\. |> |```|\|.*\|)|\*\*|\[\[/m.test(plain)))) return null;
+  return r;
+}
+// put pasted blocks at the cursor: the first and last join the text around it if they're ordinary paragraphs
+function insertBlocks(view, { blocks }) {
+  const { state } = view, doc = state.doc, { from, to } = state.selection.main, line = doc.lineAt(from), last = doc.lineAt(to);
+  const prefix = LINE_PREFIX.exec(line.text)[0], before = doc.sliceString(line.from, from), after = doc.sliceString(to, last.to);
+  const quote = /^\s*(?:>\s?)+/.exec(line.text)?.[0] || '', inList = !quote && /^\s*(?:[-*+]|\d+[.)])\s/.test(prefix), indent = /^\s*/.exec(line.text)[0];
+  let start = from, list = [...blocks], text = '';
+  const join = (a, b) => a.kind === 'li' && b.kind === 'li' ? '\n' : '\n\n';
+  if (inList) { // the pasted items carry on this list; other blocks belong to the item
+    list = list.map(b => ({ ...b, md: b.md.replace(/^(?=.)/gm, b.kind === 'li' ? indent : indent + '\t') }));
+    if (list[0].kind === 'li' && before.trim() === prefix.trim()) start = line.from; // on an empty item: replaces it
+    else if (list[0].kind === 'p') list[0] = { ...list[0], md: list[0].md.slice(indent.length + 1) };
+  }
+  list.forEach((b, i) => { text += (i ? join(list[i - 1], b) : '') + b.md; });
+  const head = doc.sliceString(line.from, start), one = list.length === 1 && list[0].kind === 'p';
+  let pre = '', post = '';
+  if (head.trim() && list[0].kind !== 'p') pre = inList && list[0].kind === 'li' ? '\n' : head.trim() === prefix.trim() && !inList ? '' : '\n\n';
+  else if (!head.trim() && !one && line.number > 1 && !BLANK.test(doc.line(line.number - 1).text) && !(inList && list[0].kind === 'li')) pre = '\n';
+  if (after.trim()) { if (list[list.length - 1].kind !== 'p') post = '\n\n'; }
+  else if (!one && last.number < doc.lines && !BLANK.test(doc.line(last.number + 1).text) && !(inList && list[list.length - 1].kind === 'li')) post = '\n';
+  if (quote) text = text.replace(/\n/g, '\n' + quote);
+  const insert = pre + text;
+  view.dispatch({ changes: { from: start, to, insert: insert + post }, selection: { anchor: start + insert.length }, scrollIntoView: true, userEvent: 'input.paste' });
+}
+function copyRich(e, view, cut = false) {
+  const { state } = view, sel = state.selection; if (sel.ranges.length !== 1 || sel.main.empty || !H.toHTML || !state.field(livePreviewField, false)) return false;
+  if (e.target.closest && e.target.closest('.cell.editing, .title-edit, input, textarea')) return false;
+  const text = state.sliceDoc(sel.main.from, sel.main.to); let html; try { html = H.toHTML(text); } catch (err) { console.error('copy', err); return false; }
+  e.clipboardData.setData('text/plain', text.replace(/\n/g, '\r\n')); e.clipboardData.setData('text/html', html); e.clipboardData.setData(OWN, '1');
+  e.preventDefault();
+  if (cut) view.dispatch({ changes: sel.main, scrollIntoView: true, userEvent: 'delete.cut' });
+  return true;
+}
 
 /* ---------------- find and replace (Ctrl+F) ---------------- */
 const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
@@ -1115,6 +1171,15 @@ export function createEditor(parent, hooks) {
       view.contentDOM.blur(); view.setState(EditorState.create({ doc: text, extensions: extensions() })); view.scrollDOM.scrollTop = 0;
       restoreFolds(view, H.getFolds && H.getFolds());
     },
+    /** what's needed to come back to this note later: its text, undo history, cursor and scroll position */
+    leave() { return { state: view.state, scroll: view.dom.offsetParent ? view.scrollSnapshot() : null, focused: view.hasFocus }; },
+    /** come back to it. The text may have changed since. */
+    restore(snap, text) {
+      view.contentDOM.blur(); view.setState(snap.state);
+      view.dispatch({ effects: [focusEffect.of(false), refreshEffect.of(null), preview.reconfigure(live ? livePreviewField : [])] });
+      if (text !== view.state.doc.toString()) { view.dispatch({ changes: smallChange(view.state.doc.toString(), text) }); snap.scroll = null; }
+    },
+    scrollBack(snap) { if (snap.scroll) { view.dispatch({ effects: snap.scroll }); view.coordsAtPos(0); } if (snap.focused) view.focus(); },
     /** collapse exactly these headings (keys from getFolds), expanding the rest */
     setFolds(keys) {
       const want = new Set(keys || []), effects = [];
@@ -1161,6 +1226,10 @@ export function createEditor(parent, hooks) {
     commentTarget() { return commentTarget(view); },
     /** the editable tables currently drawn: their element, Markdown and position */
     tables() { return [...view.contentDOM.querySelectorAll('.cm-grid-widget')].map(dom => ({ dom, src: dom._src, from: view.posAtDOM(dom) })); },
+    /** open the find box */
+    find() { openSearchPanel(view); },
+    /** select this text and bring it into view */
+    select(from, to) { view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) }); view.focus(); },
     /** scroll a position into view (opening a collapsed section) without taking the focus */
     reveal(pos) { view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) }, effects: EditorView.scrollIntoView(Math.min(pos, view.state.doc.length), { y: 'nearest', yMargin: 120 }) }); },
     /** run a toolbar command: bold, italic, strike, highlight, code, link, h1-h3, ul, ol, task, quote, table */

@@ -23,7 +23,7 @@ Having everything in one folder is also better for working with AI. When I give 
 - It opens your OneDrive folder first. To pick another main folder, click the folder name at the bottom left. The choice is saved in `%APPDATA%\Notes\config.json`.
 - Ctrl+plus, Ctrl+minus and Ctrl+0 zoom. Right-click text for cut, copy, paste and spelling suggestions.
 - To uninstall, go to Settings, then Apps, then Notes. Your notes are never touched.
-- To update, run a newer installer; it replaces the old version.
+- To update, run a newer installer; it replaces the old version. When a new version is out, the bottom bar says so, with a link to it. The app asks GitHub for the latest version number shortly after it starts and twice a day, and sends nothing about you or your notes. To turn that off, use *Tell me when there's a new version* in the gear menu.
 
 To build the installer yourself, for example after changing the app, run `npm install` once in `desktop`, then `npm run dist`. It's saved in `desktop/dist`. `npm start` runs the app without installing it.
 
@@ -52,12 +52,32 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - **Ctrl+E**, or the eye/pencil button at the top right, switches to **Reading view**, which you can't edit by accident.
 - The bottom bar shows the number of words and characters in the note. **Select some text** to see how many are in it, for example *12 of 340 words*. This works in Reading view too.
 - The gear has **Source mode** if you'd rather see plain Markdown everywhere while editing.
-- **Ctrl+F** opens a small find box at the top right of the note. Enter goes to the next match and Shift+Enter to the previous one, **Aa** matches case, the arrow on the left opens *Replace*, and Esc closes it. Ctrl+Z undoes.
+- **Ctrl+F** opens a small find box at the top right of the note. Enter goes to the next match and Shift+Enter to the previous one, **Aa** matches case, the arrow on the left opens *Replace*, and Esc closes it. Ctrl+Z undoes. It works in Reading view too, without *Replace*.
 - **Collapse a heading** like in Word: hover a heading and click the arrow to its left. Everything under it is hidden, up to the next heading of the same or a higher level, so collapsing an H1 also hides its H2s. Click the arrow or the **…** to expand it again.
   - It works in Reading view too. Each note remembers which headings are collapsed.
   - Ctrl+Shift+[ collapses the heading the cursor is on, and Ctrl+Shift+] expands it. Ctrl+Alt+[ and Ctrl+Alt+] collapse or expand them all, as do *Collapse/Expand all headings in this note* in the gear menu.
   - Moving into a collapsed section, for example with Find or the outline, expands it.
 - **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note.
+
+- **Paste formatted text** from Word, Google Docs, Excel, a web page or an email, and its headings, bold, links, lists and tables are kept, as Markdown. Pictures inside pasted text are only kept if they're on the internet; paste the others one at a time. **Ctrl+Shift+V** pastes plain text.
+
+## Tabs
+- **Open a note in a new tab** by middle-clicking it in the sidebar, in the search results or on a link in Reading view, or right-click it and choose *Open in a new tab*. In the quick switcher, press Ctrl+Enter. A normal click opens it in the current tab.
+- Ctrl+T opens a new tab, Ctrl+W or a middle-click closes one, and Ctrl+Shift+T brings back the last one closed. Ctrl+Tab and Ctrl+Shift+Tab go to the next and previous tab. Drag tabs to reorder them.
+- Each tab has its own Back and Forward. Your tabs are still there the next time you open the app.
+- In the browser version, the browser may keep some of these shortcuts for itself.
+
+## Saving
+- Notes save by themselves as you type. If a note can't be saved, for example because another app has the file locked, the bottom bar says *Not saved yet*, and the app keeps your edits and keeps trying, even if you open another note or close the app.
+- **Changes made elsewhere**, such as by OneDrive or Obsidian, show up in the open note within a few seconds.
+- **If a note was changed elsewhere while you were editing it**, both versions are kept. Yours stays in the note, and the other is saved next to it as *Name (other version …)*.
+
+## Export, print and copy
+Use the share button at the top right of a note, or right-click the note in the sidebar to export it.
+- **Export as PDF** or **as a Word document**, with headings, lists, tables, pictures and maths. In Word, equations can be edited. In the browser version, *Export as PDF* opens the print window, where you can choose *Save as PDF*.
+- **Print** (Ctrl+P).
+- **Copy for Word or Google Docs** copies the whole note with its formatting. Copying selected text keeps its formatting too.
+- Comments and properties are left out.
 
 ## Comments
 Comment on any text in a note, as in Google Docs.
@@ -103,10 +123,15 @@ Comment on any text in a note, as in Google Docs.
 | Keys | Action |
 |---|---|
 | Ctrl+O | Quick switcher: find or create a note |
-| Ctrl+Shift+F | Search inside all notes |
+| Ctrl+Shift+F | Search inside all notes; click a result to go to that match |
+| Ctrl+T / Ctrl+W | New tab / close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Shift+T | Reopen the last closed tab |
 | Ctrl+E | Switch between Live Preview (editing) and Reading view |
 | Ctrl+F | Find / replace in the note |
 | Ctrl+B / Ctrl+I | Bold / italic |
+| Ctrl+Shift+V | Paste as plain text |
+| Ctrl+P | Print the note |
 | Ctrl+Alt+M | Comment on the selected text |
 | Ctrl+N | New note |
 | Ctrl+S | Save now (it also autosaves) |
@@ -121,13 +146,15 @@ Comment on any text in a note, as in Google Docs.
 - `[[wikilinks]]` (by name anywhere in the folder, as in Obsidian), image, PDF and note embeds.
 - Properties, callouts, math (needs internet for KaTeX), tables, highlights, tags and clickable checkboxes.
 - Outline tab on the right: click a heading to jump to it.
-- Changes made in File Explorer, OneDrive or Obsidian show up when you switch back to the window. Before saving over a change made elsewhere, the app asks first.
+- New, renamed and deleted files show up when you switch back to the window. Changes to the open note show up by themselves (see [Saving](#saving)).
 
 ## Safety
 The helper only listens on this PC (127.0.0.1). Each request has to carry a random code that changes every time the helper starts, and only the app's own page knows it, so other websites can't use the helper. It also refuses any path outside the folders you chose.
 
 ## For tinkering
-The editor is built with CodeMirror 6. Its source is `editor-src/editor.js`. After changing it, run `npm install` and then `npm run build` in `editor-src` to rebuild `lib/editor.js`. The app itself only needs `lib/editor.js`; `editor-src` is only needed to change the editor.
+The editor is built with CodeMirror 6. Its source is `editor-src/editor.js`, with pasting in `editor-src/paste.js`. After changing it, run `npm install` and then `npm run build` in `editor-src` to rebuild `lib/editor.js`. The app itself only needs `lib/editor.js`; `editor-src` is only needed to change the editor. `lib/export.js` makes the Word documents and is written by hand.
+
+To run the tests, run `node tests/run.js`, or `node tests/run.js tabs paste` for just some of them (run `npm install` in `desktop` and `editor-src` first). They use a copy of the app and made-up notes in a temporary folder, so your own notes and settings aren't touched. `--app` followed by the path to a `Notes.exe` tests an installed app instead.
 
 ## Credits
 Notes bundles these open-source libraries, each under its own license:
@@ -135,7 +162,7 @@ Notes bundles these open-source libraries, each under its own license:
 - [marked](https://github.com/markedjs/marked) (MIT): Markdown rendering
 - [KaTeX](https://katex.org) (MIT): math
 - [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) (Apache 2.0): Word document previews
-- [JSZip](https://stuk.github.io/jszip/) (MIT or GPLv3): reading .docx files
+- [JSZip](https://stuk.github.io/jszip/) (MIT or GPLv3): reading and writing .docx files
 - [Electron](https://www.electronjs.org) (MIT): the desktop app
 
 ## License
