@@ -252,9 +252,39 @@ kbd,.kbd{background:var(--bg3);border:1px solid #444;border-radius:4px;padding:1
 
 /* ---------- right ---------- */
 #right{background:var(--bg2);border-left:1px solid var(--border);overflow:auto;padding:12px 10px 40px;min-width:0}
-.panel-h{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);margin:6px 6px 6px;font-weight:600}
 .outline-item{font-size:13px;color:var(--muted);padding:3px 6px;border-radius:4px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .outline-item:hover{background:var(--hover);color:var(--text)}
+
+/* ---------- comments ---------- */
+.right-tabs{display:flex;gap:2px;margin:0 0 8px}
+.right-tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;padding:5px 4px 6px;font-size:12.5px;font-weight:600;color:var(--faint);cursor:pointer}
+.right-tabs button:hover{color:var(--text)}
+.right-tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+#c-count:not(:empty){background:var(--bg3);border-radius:8px;padding:0 6px;margin-left:4px;font-size:11px}
+.cm-comment{background:rgba(255,160,0,.22);cursor:pointer}
+.cm-comment.is-active{background:rgba(255,160,0,.45)}
+/* Reading view and table cells, where the text is highlighted without changing the page */
+::highlight(note-comment){background-color:rgba(255,160,0,.22)}
+::highlight(note-comment-active){background-color:rgba(255,160,0,.45)}
+#c-add{position:fixed;z-index:20;background:var(--bg2);border:1px solid var(--border);border-radius:50%;padding:7px;color:var(--link);box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#c-add:hover{background:var(--bg3)}
+.c-card{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:13px;line-height:1.45;cursor:pointer}
+.c-card:hover{border-color:var(--faint)}
+.c-card.active{border-color:var(--accent);box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:default}
+.c-quote{font-size:12px;color:var(--muted);border-left:3px solid rgba(255,160,0,.7);padding-left:7px;margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c-lost{font-size:11.5px;color:var(--faint);font-style:italic;margin:-3px 0 5px}
+.c-meta{display:flex;align-items:center;min-height:22px;font-size:11.5px;color:var(--faint)}
+.c-meta span{flex:1}
+.c-meta .icon-btn{padding:3px}
+.c-meta .icon-btn svg{width:14px;height:14px}
+.c-text{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.c-reply{margin-top:7px;padding-left:9px;border-left:2px solid var(--border)}
+.c-card textarea{display:block;width:100%;margin-top:7px;background:var(--bg2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font:inherit;outline:none;resize:none;field-sizing:content;min-height:34px;max-height:220px}
+.c-card textarea:focus{border-color:var(--accent)}
+.c-btns{display:flex;justify-content:flex-end;gap:6px;margin-top:6px}
+.c-open-reply{background:none;border:0;padding:4px 0 0;font-size:12px;color:var(--link);cursor:pointer}
+.c-resolved>summary{cursor:pointer;font-size:12px;color:var(--faint);padding:6px;user-select:none}
+.c-resolved .c-card{opacity:.75}
 
 /* ---------- markdown ---------- */
 .inline-title{font-size:2em;font-weight:700;margin:6px 0 18px;line-height:1.2;color:var(--heading)}
@@ -367,7 +397,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
       <button class="icon-btn" id="btn-fwd" title="Forward (Alt+→)"></button>
       <div id="crumbs"></div>
       <button class="icon-btn" id="btn-mode" title="Toggle reading / editing (Ctrl+E)"></button>
-      <button class="icon-btn" id="btn-right" title="Toggle outline"></button>
+      <button class="icon-btn" id="btn-right" title="Show or hide the outline and comments"></button>
     </div>
     <div id="toolbar" hidden>
       <button class="icon-btn" data-fmt="bold" title="Bold (Ctrl+B)"><b>B</b></button>
@@ -387,6 +417,8 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
       <span class="sep"></span>
       <button class="icon-btn" data-fmt="link" title="Link to a note ([[ ]])"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></button>
       <button class="icon-btn" data-fmt="table" title="Insert table"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg></button>
+      <span class="sep"></span>
+      <button class="icon-btn" id="btn-comment" title="Comment on the selected text (Ctrl+Alt+M)"></button>
     </div>
     <div id="content">
       <div id="placeholder">
@@ -405,8 +437,9 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
     </div>
   </main>
   <aside id="right">
-    <div class="panel-h">Outline</div>
+    <div class="right-tabs"><button data-rt="outline">Outline</button><button data-rt="comments">Comments<span id="c-count"></span></button></div>
     <div id="outline"></div>
+    <div id="comments" hidden></div>
   </aside>
 </div>
 
@@ -427,6 +460,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
     <div id="modal-hint"></div>
   </div>
 </div>
+<button class="icon-btn" id="c-add" title="Comment (Ctrl+Alt+M)" hidden></button>
 <div id="menu" hidden></div>
 <div id="toast"></div>
 
@@ -467,6 +501,10 @@ const ICONS = {
   explorer:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
   gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>',
   chev:'<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+  comment:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/><path d="M12 7v6M9 10h6"/></svg>',
+  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>',
+  reopen:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+  trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   vault:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></svg>',
 };
 
@@ -686,7 +724,7 @@ async function buildIndex(id) {
   try {
     const all = await (await api('GET', '/api/md-all' + (id ? '?path=' + q(id) : ''))).json();
     if (id ? !otherOf(id) : S.rootAbs !== rootAtStart) return;
-    for (const [rel, t] of Object.entries(all)) { const p = join(id, rel); if (!S.contents.has(p)) S.contents.set(p, norm(t)); }
+    for (const [rel, t] of Object.entries(all)) { const p = join(id, rel); if (!S.contents.has(p)) S.contents.set(p, noteText(t)); }
   } catch (e) { console.warn('index failed', e); }
   updateCounts();
 }
@@ -694,7 +732,7 @@ async function indexMissing() {
   const missing = [...S.files.keys()].filter(p => !S.contents.has(p));
   if (missing.length > 30) { for (const id of new Set(missing.map(rootOf))) await buildIndex(id); return; }   // e.g. a folder was just added
   for (const p of missing) {
-    try { S.contents.set(p, norm(await (await api('GET', rawURL(p))).text())); } catch {}
+    try { S.contents.set(p, noteText(await (await api('GET', rawURL(p))).text())); } catch {}
   }
 }
 
@@ -898,7 +936,7 @@ function postProcess(el, notePath, depth) {
     if (!target || depth >= 2 || target === notePath) { div.outerHTML = `<a class="internal-link" data-href="${esc(target || '')}">${esc(div.dataset.note)}</a>`; continue; }
     (async () => {
       let text = S.contents.get(target);
-      if (text == null) { text = norm(await (await api('GET', rawURL(target))).text()); S.contents.set(target, text); }
+      if (text == null) { text = noteText(await (await api('GET', rawURL(target))).text()); S.contents.set(target, text); }
       text = parseFrontmatter(text).body;
       if (div.dataset.sub) text = extractSection(text, div.dataset.sub);
       div.innerHTML = `<div class="embed-title"><a class="internal-link" data-href="${esc(target)}" data-sub="${esc(div.dataset.sub)}">${esc(S.files.get(target).name)}${div.dataset.sub ? ' › ' + esc(div.dataset.sub) : ''}</a></div><div class="md"></div>`;
@@ -1145,7 +1183,7 @@ function saveExpanded() { savePathSet('expanded', S.expanded); }
 function expandTo(path) { let d = dirname(path); while (d) { S.expanded.add(d); d = dirname(d); } saveExpanded(); }
 
 /* ---------- opening things ---------- */
-function isDirty() { return !!S.cur && S.cur.text !== S.cur.savedText; }
+function isDirty() { return !!S.cur && (S.cur.text !== S.cur.savedText || S.cur.rev !== S.cur.savedRev); }   // rev counts changes to its comments
 function pushHistory(path) { if (S.history[S.hpos] === path) return; S.history = S.history.slice(0, S.hpos + 1); S.history.push(path); S.hpos = S.history.length - 1; }
 async function openPath(path, opts = {}) {
   const e = S.entries.get(path); if (!e || e.dir) return toast('Not found: ' + show(path));
@@ -1153,13 +1191,14 @@ async function openPath(path, opts = {}) {
 }
 async function readNote(path) {
   const r = await api('GET', rawURL(path)); const raw = await r.text();
-  return { text: norm(raw), mtime: +r.headers.get('X-Mtime'), crlf: raw.includes('\r\n') };
+  return { ...splitNote(norm(raw)), mtime: +r.headers.get('X-Mtime'), crlf: raw.includes('\r\n') };
 }
 async function openNote(path, opts = {}) {
   if (S.cur && S.cur.path === path && S.active === path) { if (opts.sub) scrollToHeading(opts.sub); return; }
   if (isDirty()) await saveNow();
   let r; try { r = await readNote(path); } catch (e) { return toast('Could not open: ' + e.message); }
-  S.cur = { path, text: r.text, savedText: r.text, mtime: r.mtime, crlf: r.crlf };
+  stashDrafts();
+  S.cur = { path, text: r.text, savedText: r.text, mtime: r.mtime, crlf: r.crlf, threads: r.threads, rev: 0, savedRev: 0, active: null, draft: null, replies: {}, ...draftStash.get(path) };
   S.active = path; S.contents.set(path, r.text);
   if (opts.push !== false) pushHistory(path);
   S.recent = [path, ...S.recent.filter(p => p !== path)].slice(0, 30);
@@ -1171,6 +1210,7 @@ async function openNote(path, opts = {}) {
 }
 async function openFile(path, opts = {}) {
   if (isDirty()) await saveNow();
+  stashDrafts();
   S.cur = null; S.active = path;
   if (opts.push !== false) pushHistory(path);
   localStorage.setItem(key('last'), path);
@@ -1190,22 +1230,23 @@ function showEmpty() {
   $('#crumbs').innerHTML = ''; document.title = S.rootName || 'Notes';
   $('#outline').innerHTML = ''; $('#st-words').textContent = $('#st-save').textContent = '';
   $('#btn-mode').hidden = true;
+  renderComments();
 }
 function showNote(sub) {
   const c = S.cur;
   $('#placeholder').hidden = true; $('#fileview').hidden = true; $('#fileview').innerHTML = '';
   $('#btn-mode').hidden = false;
   setCrumbs(c.path, S.files.get(c.path).name);
-  ED.setDoc(c.text);
+  ED.setDoc(c.text); syncComments(true);
   applyMode(sub, false);
-  renderOutline(); updateStats(); updateSaveStatus();
+  renderOutline(); renderComments(); updateStats(); updateSaveStatus();
 }
 function showFile(e) {
   $('#toolbar').hidden = true;
   $('#placeholder').hidden = true; $('#view').hidden = $('#editor').hidden = true; $('#fileview').hidden = false;
   $('#btn-mode').hidden = true;
   setCrumbs(e.path, e.fname);
-  $('#outline').innerHTML = '<div class="empty-note">—</div>';
+  $('#outline').innerHTML = '<div class="empty-note">—</div>'; renderComments();
   $('#st-words').textContent = `${e.ext.toUpperCase() || 'File'} · ${fmtSize(e.size)} · modified ${fmtDate(e.mtime)}`; $('#st-save').textContent = '';
   const kind = KIND[e.ext]; const url = rawURL(e.path, e.mtime);
   const stem = stripExt(e.fname);
@@ -1259,6 +1300,7 @@ function applyMode(sub, keepScroll = true) {
   updateToolbar();
   if (read) renderView(sub, keepScroll);
   else { ED.setFolds(getFolds()); ED.view.requestMeasure(); if (sub) scrollEditorToHeading(sub); }
+  schedulePaint(); $('#c-add').hidden = true;
 }
 /* the editor's hooks: how it renders embeds/math/tables and follows links */
 function makeEditor() {
@@ -1266,7 +1308,8 @@ function makeEditor() {
   return MdEditor.createEditor($('#editor'), {
     title: () => S.cur ? S.files.get(S.cur.path)?.name || '' : '',
     titleDOM: el => makeTitleEditable(el, () => S.cur && S.cur.path, () => { ED.goTo(0); ED.focus(); }),
-    onChange: text => { if (!S.cur || text === S.cur.text) return; S.cur.text = text; scheduleSave(); updateStats(); clearTimeout(makeEditor.ot); makeEditor.ot = setTimeout(renderOutline, 400); },
+    onChange: text => { if (!S.cur || text === S.cur.text) return; S.cur.text = text; scheduleSave(); updateStats(); clearTimeout(makeEditor.ot); makeEditor.ot = setTimeout(() => { renderOutline(); renderComments(); }, 400); },
+    onUpdate: () => schedulePaint(),
     isResolved: target => { const r = resolveWiki(target); return !!(r.note || r.att); },
     openWiki: target => {
       const r = resolveWiki(target);
@@ -1300,7 +1343,7 @@ function makeEditor() {
         d.querySelector('a').addEventListener('mousedown', e => { e.preventDefault(); openPath(note, { sub }); });
         (async () => {
           let text = S.contents.get(note);
-          if (text == null) { text = norm(await (await api('GET', rawURL(note))).text()); S.contents.set(note, text); }
+          if (text == null) { text = noteText(await (await api('GET', rawURL(note))).text()); S.contents.set(note, text); }
           text = parseFrontmatter(text).body; if (sub) text = extractSection(text, sub);
           renderMarkdownInto(d.lastChild, text, note, 1);
         })().catch(() => {});
@@ -1378,6 +1421,7 @@ function renderView(sub, keepScroll = true) {
   makeTitleEditable(v.querySelector('.inline-title'), () => S.cur && S.cur.path);
   v.scrollTop = keepScroll ? top : 0;
   if (sub) scrollToHeading(sub);
+  schedulePaint();
 }
 /* ---------- collapsed headings, remembered per note (the editor and Reading view share them) ---------- */
 function getFolds() { if (!S.cur) return []; try { return JSON.parse(localStorage.getItem(key('folds', S.cur.path)) || '{}')[S.cur.path] || []; } catch { return []; } }
@@ -1408,6 +1452,10 @@ function addReadingFolds(md) {
     }
   };
   const toggle = h => { folded.has(h.key) ? folded.delete(h.key) : folded.add(h.key); setFolds([...folded]); apply(); };
+  addReadingFolds.reveal = el => {   // open the collapsed sections el is in
+    const i = kids.findIndex(k => k.contains(el));
+    while (i >= 0 && kids[i].classList.contains('fold-hidden')) { const h = heads.filter(h => h.e.classList.contains('folded') && kids.indexOf(h.e) < i).pop(); if (!h) return; toggle(h); }
+  };
   for (const h of heads) {
     // does anything sit under it before the next heading of the same or a higher level?
     const i = kids.indexOf(h.e); const next = kids[i + 1];
@@ -1435,8 +1483,8 @@ let saveTimer = null, saveChain = Promise.resolve();
 function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, AUTOSAVE_MS); updateSaveStatus(); }
 function saveNow() { clearTimeout(saveTimer); saveChain = saveChain.then(doSave, doSave); return saveChain; }
 async function doSave() {
-  const c = S.cur; if (!c || c.text === c.savedText) return;
-  const text = c.text; const body = c.crlf ? text.replace(/\n/g, '\r\n') : text;
+  const c = S.cur; if (!c || !isDirty()) return;
+  const text = c.text, rev = c.rev, full = joinNote(text, threadsToSave()); const body = c.crlf ? full.replace(/\n/g, '\r\n') : full;
   const put = force => api('PUT', `/api/raw?path=${q(c.path)}`, body, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Expect-Mtime': String(c.mtime), ...(force ? { 'X-Force': '1' } : {}) });
   try {
     let r;
@@ -1446,7 +1494,7 @@ async function doSave() {
       if (!confirm(`"${basename(c.path)}" was changed outside this app since you opened it.\n\nOverwrite it with your version?`)) { updateSaveStatus(); return; }
       r = await put(true);
     }
-    c.mtime = (await r.json()).mtime; c.savedText = text;
+    c.mtime = (await r.json()).mtime; c.savedText = text; c.savedRev = rev;
     const e = S.entries.get(c.path); if (e) e.mtime = c.mtime;
     S.contents.set(c.path, text);
   } catch (e) { toast('Save failed: ' + e.message, 5000); }
@@ -1480,6 +1528,293 @@ function renderOutline() {
   if (!hs.length) { o.innerHTML = '<div class="empty-note">No headings</div>'; return; }
   const min = Math.min(...hs.map(h => h.level));
   o.innerHTML = hs.map(h => `<div class="outline-item" style="padding-left:${6 + (h.level - min) * 14}px" data-sub="${esc(h.text)}">${esc(h.text)}</div>`).join('');
+}
+
+/* ---------- comments: how they're saved ----------
+   A note's comments are saved at the end of its file, in an HTML comment that other Markdown apps don't show in the
+   rendered note, so they stay with the note when it's moved, renamed, copied or synced. The rest of the app only sees
+   the note's text without it. S.cur.threads: [{ id, anchor, text, at, resolved, replies: [{ id, text, at }] }]; an anchor says
+   which text a comment is about (see MdEditor.makeAnchor). The editor keeps track of where that text is while the note is open. */
+const COMMENTS_RE = /(\n\n|\n|^)<!-- notes-comments\n([\s\S]*?)\n-->[ \t]*(?:\n|$)/g;
+function splitNote(full) {
+  const m = full.includes('<!-- notes-comments\n') ? [...full.matchAll(COMMENTS_RE)].pop() : null;
+  if (m) try {
+    const list = JSON.parse(m[2]);
+    if (Array.isArray(list) && list.every(t => t && typeof t.id === 'string' && typeof t.text === 'string')) {
+      const after = full.slice(m.index + m[0].length);   // something another app added at the end
+      return { text: full.slice(0, m.index) + (after.trim() ? '\n' + after : ''),
+        threads: list.map(({ quote, quoteEnd, before, after, pos, replies, ...t }) => ({ ...t, anchor: { quote, quoteEnd, before, after, pos }, replies: (Array.isArray(replies) ? replies : []).filter(r => r && typeof r.text === 'string').map(r => ({ ...r, id: String(r.id ?? newId()) })) })) };
+    }
+  } catch {}   // damaged: leave it in the text, so nothing is lost
+  return { text: full, threads: [] };
+}
+const noteText = raw => splitNote(norm(raw)).text;
+function joinNote(text, threads) {
+  if (!threads.length) return text;
+  const lines = threads.map(({ anchor, ...t }) => JSON.stringify({ ...anchor, ...t }).replace(/--/g, '-\\u002d'));   // "--" could end the HTML comment
+  return text + '\n\n<!-- notes-comments\n[\n' + lines.join(',\n') + '\n]\n-->\n';
+}
+const newId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function currentAnchors() {
+  const text = ED.text();
+  return new Map(ED.comments().map(c => [c.id, c.lost || MdEditor.makeAnchor(text, c.from, c.to)]));
+}
+function threadsToSave() { const a = currentAnchors(); for (const t of S.cur.threads) t.anchor = a.get(t.id) || t.anchor; return S.cur.threads; }
+
+/* ---------- comments: the open note ---------- */
+// a comment or reply you haven't finished writing is kept while you look at another note
+const draftStash = new Map();
+function keepDraftAnchor() { const c = S.cur; if (c && c.draft) c.draft.anchor = currentAnchors().get(c.draft.id) || c.draft.anchor; }
+function stashDrafts() {
+  const c = S.cur; if (!c) return;
+  keepDraftAnchor(); draftStash.delete(c.path);
+  if (c.draft?.text.trim() || Object.values(c.replies).some(t => t.trim())) draftStash.set(c.path, { draft: c.draft?.text.trim() ? c.draft : null, replies: c.replies });
+}
+function syncComments(reset = false) {
+  const c = S.cur; if (!c) return;
+  ED.setComments([...c.threads, ...(c.draft ? [c.draft] : [])].map(t => ({ id: t.id, hidden: !!t.resolved, anchor: t.anchor })), c.active, reset);
+}
+function commentsChanged() { S.cur.rev++; syncComments(); renderComments(); scheduleSave(); }
+function showRightTab(tab, open = true) {
+  localStorage.setItem('mdv.rightTab', tab);
+  if (open) { document.body.classList.remove('no-right'); localStorage.setItem('mdv.noRight', '0'); }
+  for (const b of document.querySelectorAll('.right-tabs button')) b.classList.toggle('on', b.dataset.rt === tab);
+  $('#outline').hidden = tab !== 'outline'; $('#comments').hidden = tab !== 'comments';
+}
+// select a thread (null = none); scroll: also bring its text into view
+function activateComment(id, scroll = false) {
+  const c = S.cur; if (!c) return;
+  if (c.draft && c.draft.id !== id && !c.draft.text.trim()) c.draft = null;
+  c.active = id; syncComments(); renderComments();
+  if (!id) return;
+  if (!scroll) $('#comments .c-card.active')?.scrollIntoView({ block: 'nearest' });
+  else revealCommentText(id);
+}
+function revealCommentText(id) {
+  const at = ED.comments().find(x => x.id === id); if (!at || at.lost) return;
+  if (S.mode !== 'read') return ED.reveal(at.from);
+  paintComments();
+  const p = painted.find(x => x.id === id); if (!p) return;
+  const el = p.range.startContainer.parentElement; addReadingFolds.reveal(el);
+  const r = p.range.getBoundingClientRect(), v = $('#view').getBoundingClientRect();
+  if (r.top < v.top + 40 || r.bottom > v.bottom - 40) $('#view').scrollTop += r.top - v.top - v.height / 3;
+}
+// the selected text as a position in the note: { from, to, top (where to show the button) }, or null
+function commentTarget() {
+  if (!S.cur || S.active !== S.cur.path) return null;
+  if (S.mode !== 'read') return ED.commentTarget();
+  const sel = getSelection(), md = $('#view .md'); if (!md || !sel.rangeCount || sel.isCollapsed) return null;
+  const rg = sel.getRangeAt(0); if (!md.contains(rg.startContainer) && !md.contains(rg.endContainer)) return null;
+  const dom = domLetters(md), { src, base } = readingSource();
+  const a = lowerBound(dom.s.length, i => rg.comparePoint(dom.nodes[i], dom.from[i]) >= 0), b = lowerBound(dom.s.length, i => rg.comparePoint(dom.nodes[i], dom.to[i]) > 0);
+  const hit = matchLetters(dom.s, a, b, src.s); if (!hit) return null;
+  return { from: base + src.from[hit[0]], to: base + src.to[hit[1] - 1], top: rg.getBoundingClientRect().bottom - 24 };
+}
+function startComment() {
+  const c = S.cur; if (!c) return;
+  const t = commentTarget(); if (!t) return toast(S.mode === 'read' ? 'Select some text in the note to comment on' : 'Select some text to comment on', 2500);
+  const id = newId();
+  c.draft = { id, draft: true, text: c.draft?.text || '', replies: [], anchor: { from: t.from, to: t.to } };
+  c.active = id; $('#c-add').hidden = true;
+  syncComments(); c.draft.anchor = currentAnchors().get(id);
+  showRightTab('comments'); renderComments(); focusCard(id);
+}
+function focusCard(id) { const t = $(`#comments [data-id="${CSS.escape(id)}"] textarea`); if (t) { t.focus(); t.closest('.c-card').scrollIntoView({ block: 'nearest' }); } }
+function submitCard(id) {
+  const c = S.cur, at = new Date().toISOString();
+  if (c.draft && c.draft.id === id) {
+    const text = c.draft.text.trim(); if (!text) return focusCard(id);
+    keepDraftAnchor();
+    c.threads.push({ id, anchor: c.draft.anchor, text, at, replies: [] }); c.draft = null;
+  } else {
+    const t = c.threads.find(t => t.id === id), text = (c.replies[id] || '').trim(); if (!t) return;
+    if (!text) return focusCard(id);
+    t.replies.push({ id: newId(), text, at }); delete c.replies[id];
+  }
+  commentsChanged();
+}
+function cancelCard(id) {
+  const c = S.cur; delete c.replies[id]; if (c.draft && c.draft.id === id) c.draft = null;
+  activateComment(null); if (S.mode === 'live') ED.focus();
+}
+async function commentAction(act, id, rid) {
+  const c = S.cur, t = c.threads.find(t => t.id === id);
+  if (act === 'submit') return submitCard(id);
+  if (act === 'cancel') return cancelCard(id);
+  if (!t) return;
+  if (act === 'reply') { activateComment(id, true); return focusCard(id); }
+  if (act === 'resolve') { t.resolved = new Date().toISOString(); c.active = null; delete c.replies[id]; }
+  if (act === 'reopen') { delete t.resolved; c.active = id; }
+  if (act === 'delete') {
+    const n = t.replies.length;
+    if (!await askConfirm(rid ? 'Delete this reply?' : 'Delete this comment' + (n ? ` and its ${n === 1 ? 'reply' : n + ' replies'}` : '') + '?', 'Delete')) return;
+    if (S.cur !== c) return;
+    const now = c.threads.find(t => t.id === id); if (!now) return;   // (the note may have been reloaded meanwhile)
+    if (rid) now.replies = now.replies.filter(r => r.id !== rid);
+    else { c.threads = c.threads.filter(x => x !== now); delete c.replies[id]; if (c.active === id) c.active = null; }
+  }
+  commentsChanged();
+}
+let resolvedOpen = false;
+function renderComments() {
+  const box = $('#comments'), c = S.cur, focus = box.contains(document.activeElement) && document.activeElement.matches('textarea') ? document.activeElement : null;
+  const had = focus && { id: focus.closest('.c-card').dataset.id, a: focus.selectionStart, b: focus.selectionEnd };
+  $('#c-count').textContent = c && c.threads.filter(t => !t.resolved).length || '';
+  if (!c) { box.innerHTML = '<div class="empty-note">Open a note to see its comments</div>'; return; }
+  const where = new Map(ED.comments().map(x => [x.id, x])), text = c.text;
+  const pos = t => { const w = where.get(t.id); return !w || w.lost ? Infinity : w.from; };
+  const all = [...c.threads, ...(c.draft ? [c.draft] : [])].sort((a, b) => { const x = pos(a), y = pos(b); return x === y ? 0 : x - y; });
+  const btn = (act, icon, title) => `<button class="icon-btn" data-c="${act}" title="${title}">${ICONS[icon]}</button>`;
+  const when = at => { const d = Date.parse(at); return d ? esc(fmtDate(d)) : ''; };
+  const card = t => {
+    const w = where.get(t.id), lost = !w || w.lost, active = c.active === t.id;
+    const quote = MdEditor.foldKeyText(lost ? String(t.anchor?.quote || '') : text.slice(w.from, Math.min(w.to, w.from + 300))).replace(/[\[\]]/g, '');
+    const reply = t.draft || (active && !t.resolved);
+    return `<div class="c-card${active ? ' active' : ''}" data-id="${esc(t.id)}">
+      <div class="c-quote" title="${esc(quote)}">${esc(quote)}</div>${lost ? '<div class="c-lost">This text is no longer in the note</div>' : ''}`
+      + (t.draft ? '' : `<div class="c-meta"><span>${when(t.at)}</span>${t.resolved ? btn('reopen', 'reopen', 'Reopen') : btn('resolve', 'check', 'Mark as resolved')}${btn('delete', 'trash', 'Delete comment')}</div><div class="c-text">${esc(t.text)}</div>`)
+      + t.replies.map(r => `<div class="c-reply" data-rid="${esc(r.id)}"><div class="c-meta"><span>${when(r.at)}</span>${btn('delete', 'trash', 'Delete reply')}</div><div class="c-text">${esc(r.text)}</div></div>`).join('')
+      + (reply ? `<textarea rows="1" placeholder="${t.draft ? 'Comment…' : 'Reply…'}">${esc((t.draft ? t.text : c.replies[t.id]) || '')}</textarea>
+        <div class="c-btns"><button class="small-btn" data-c="cancel">Cancel</button><button class="small-btn primary" data-c="submit" title="Ctrl+Enter">${t.draft ? 'Comment' : 'Reply'}</button></div>`
+        : t.resolved ? '' : '<button class="c-open-reply" data-c="reply">Reply</button>')
+      + '</div>';
+  };
+  const open = all.filter(t => !t.resolved), done = all.filter(t => t.resolved);
+  box.innerHTML = (open.length ? open.map(card).join('') : `<div class="empty-note">${done.length ? 'No open comments' : 'No comments yet. Select some text and click the comment button, or press Ctrl+Alt+M.'}</div>`)
+    + (done.length ? `<details class="c-resolved"${resolvedOpen ? ' open' : ''}><summary>Resolved (${done.length})</summary>${done.map(card).join('')}</details>` : '');
+  const back = had && $(`#comments [data-id="${CSS.escape(had.id)}"] textarea`); if (back) { back.focus(); back.setSelectionRange(had.a, had.b); }
+}
+
+/* ---------- comments: highlighting rendered text (Reading view and table cells) ----------
+   Rendered text has no link back to the Markdown it came from. To find one in the other, compare only the letters and
+   digits of both: that drops nearly all Markdown syntax, and what's left of it (link addresses and so on) is skipped. */
+const lowerBound = (n, ok) => { let a = 0, b = n; while (a < b) { const m = (a + b) >> 1; if (ok(m)) b = m; else a = m + 1; } return a; };
+const LETTER = /[\p{L}\p{N}\p{M}]/u;
+function pushLetters(out, str, at, node, skip) {
+  let i = 0;
+  for (const ch of str) {
+    const from = at + i; i += ch.length;
+    if (!LETTER.test(ch) || (skip && skip[from])) continue;
+    const low = ch.toLowerCase(), t = low.length === ch.length ? low : ch;
+    for (const u of t.split('')) { out.s.push(u); out.from.push(from); out.to.push(at + i); if (node) out.nodes.push(node); }
+  }
+}
+function srcLetters(src) {
+  const skip = new Uint8Array(src.length), code = new Uint8Array(src.length);
+  const hide = (re, part = m => [0, m[0].length]) => { for (const m of src.matchAll(re)) { if (code[m.index]) continue; const [a, b] = part(m); skip.fill(1, m.index + a, m.index + b); } };
+  for (const m of src.matchAll(/^[ \t]*(`{3,}|~{3,})([^\n]*)\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|$(?![\s\S]))/gm)) { code.fill(1, m.index, m.index + m[0].length); skip.fill(1, m.index, m.index + m[0].indexOf('\n')); }
+  for (const m of src.matchAll(/(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g)) code.fill(1, m.index, m.index + m[0].length);
+  hide(/<!--[\s\S]*?-->/g); hide(/<\/?[a-z][^>\n]*>/gi, m => /^<[a-z][a-z0-9+.-]*:/i.test(m[0]) ? [0, 0] : [0, m[0].length]);
+  hide(/!\[\[[^\]\n]*\]\]/g); hide(/!\[[^\]\n]*\]\([^)\n]*\)/g);
+  hide(/\]\([^)\n]*\)/g); hide(/^[ \t]*\[[^\]\n]+\]:.*$/gm);
+  hide(/(?<!!)\[\[[^\]|\n]*\|/g);
+  hide(/^[ \t>]*(?:\d+[.)]|[-*+])[ \t]+(?:\[[ xX]\])?/gm);
+  hide(/^[ \t>]*\[!([\w-]+)\][+-]?[ \t]*(?=\S)[^\n]/gm, m => [0, m[0].length - 1]);
+  hide(/\$\$[\s\S]+?\$\$/g); hide(/(?<![$\\])\$(?![\s$])[^$\n]+?(?<![\s\\])\$(?!\d)/g);
+  hide(/&#?\w+;/g);
+  const out = { s: [], from: [], to: [] }; pushLetters(out, src, 0, null, skip); out.s = out.s.join('');
+  return out;
+}
+const NOT_SOURCE = '.katex, .math-raw, .properties, .embed-note, .embed-file, .fold-more, .callout-title > span:first-child';
+function domLetters(root) {
+  const out = { s: [], from: [], to: [], nodes: [] };
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, n => n.nodeType === 1 ? (n.matches(NOT_SOURCE) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP) : NodeFilter.FILTER_ACCEPT);
+  while (w.nextNode()) pushLetters(out, w.currentNode.data, 0, w.currentNode);
+  out.s = out.s.join(''); return out;
+}
+// where S[a..b) is in T, which is the same text give or take a few differences: [from, to) or null
+function matchLetters(S, a, b, T) {
+  if (a >= b) return null;
+  if (S === T) return [a, b];
+  const find = (from, to) => {
+    const needle = S.slice(from, to), all = str => { const r = []; for (let i = str.indexOf(needle); i >= 0; i = str.indexOf(needle, i + 1)) r.push(i); return r; };
+    const inT = all(T); if (inT.length < 2) return inT[0] ?? -1;
+    const inS = all(S); if (inS.length === inT.length) return inT[inS.indexOf(from)];
+    const score = i => { let n = 0; for (let k = 1; k <= 40 && from - k >= 0 && S[from - k] === T[i - k]; k++) n++; for (let k = 0; k < 40 && to + k < S.length && S[to + k] === T[i + needle.length + k]; k++) n++; return n - Math.abs(i / T.length - from / S.length); };
+    return inT.reduce((x, y) => score(y) > score(x) ? y : x);
+  };
+  const i = find(a, b); if (i >= 0) return [i, i + b - a];
+  if (b - a < 24) return null;
+  const x = find(a, a + 12), y = find(b - 12, b);   // something in the middle differs, such as maths: match the two ends
+  return x >= 0 && y >= x ? [x, y + 12] : null;
+}
+let readingCache = { text: null };
+function readingSource() {
+  const text = S.cur.text;
+  if (readingCache.text !== text) { const { body } = parseFrontmatter(text); readingCache = { text, src: srcLetters(body), base: text.length - body.length }; }
+  return readingCache;
+}
+let painted = [], paintQueued = false;   // painted: [{ id, range }]
+function schedulePaint() { if (paintQueued) return; paintQueued = true; requestAnimationFrame(() => { paintQueued = false; paintComments(); }); }
+function paintComments() {
+  painted = []; if (!window.Highlight || !ED) return;
+  const live = S.cur ? ED.comments().filter(c => !c.lost && (!c.hidden || c.id === S.cur.active)) : [];
+  const paintIn = (root, src, base, list) => {
+    if (!list.length) return;
+    const dom = domLetters(root);
+    for (const c of list) {
+      const hit = matchLetters(src.s, lowerBound(src.s.length, i => src.from[i] >= c.from - base), lowerBound(src.s.length, i => src.to[i] > c.to - base), dom.s); if (!hit) continue;
+      const range = document.createRange(); range.setStart(dom.nodes[hit[0]], dom.from[hit[0]]); range.setEnd(dom.nodes[hit[1] - 1], dom.to[hit[1] - 1]);
+      painted.push({ id: c.id, range });
+    }
+  };
+  if (live.length) {
+    if (S.mode === 'read') { const md = $('#view .md'), { src, base } = readingSource(); if (md) paintIn(md, src, base, live); }
+    else for (const t of ED.tables()) { const list = live.filter(c => c.from < t.from + t.src.length && c.to > t.from); if (list.length) paintIn(t.dom, srcLetters(t.src), t.from, list); }
+  }
+  const ranges = on => painted.filter(p => (p.id === S.cur?.active) === on).map(p => p.range);
+  CSS.highlights.set('note-comment', new Highlight(...ranges(false))); CSS.highlights.set('note-comment-active', new Highlight(...ranges(true)));
+}
+const commentAt = (x, y) => painted.find(p => [...p.range.getClientRects()].some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom))?.id || null;
+
+function initComments() {
+  $('#c-add').innerHTML = $('#btn-comment').innerHTML = ICONS.comment;
+  showRightTab(localStorage.getItem('mdv.rightTab') === 'comments' ? 'comments' : 'outline', false); renderComments();
+  document.querySelector('.right-tabs').addEventListener('click', e => { const b = e.target.closest('[data-rt]'); if (b) showRightTab(b.dataset.rt); });
+  // the buttons leave the selection in the note alone
+  for (const id of ['#c-add', '#btn-comment']) { $(id).addEventListener('mousedown', e => e.preventDefault()); $(id).onclick = startComment; }
+
+  // the round button next to selected text
+  const add = $('#c-add'); let timer, down = false;
+  const place = () => {
+    add.hidden = true; if (down || modal || !S.cur) return;
+    const read = S.mode === 'read'; if (!read && !$('#editor').contains(document.activeElement) || document.activeElement.matches('.title-edit')) return;
+    const t = commentTarget(); if (!t || t.top == null) return;
+    const area = $('#content').getBoundingClientRect(), col = $(read ? '#view .md' : '#editor .cm-content').getBoundingClientRect();
+    add.style.top = Math.max(area.top + 6, Math.min(t.top - 4, area.bottom - 40)) + 'px';
+    add.style.left = Math.min(col.right + (read ? 6 : -36), area.right - 46) + 'px';
+    add.hidden = false;
+  };
+  const later = () => { clearTimeout(timer); add.hidden = true; timer = setTimeout(place, 150); };
+  document.addEventListener('selectionchange', later);
+  $('#content').addEventListener('scroll', later, true); window.addEventListener('resize', later);
+
+  // click commented text to select its thread; click elsewhere in the note to deselect it
+  let hit = null, at = null;
+  $('#content').addEventListener('mousedown', e => { if (e.button) return; down = true; at = [e.clientX, e.clientY]; hit = e.target.closest('[data-comment]')?.dataset.comment || commentAt(e.clientX, e.clientY); }, true);
+  document.addEventListener('mouseup', e => {
+    if (down) later(); down = false;
+    if (!at) return; const moved = Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 4; at = null;
+    const c = S.cur; if (!c || moved) return;
+    if (hit && (c.draft?.id === hit || c.threads.some(t => t.id === hit))) { showRightTab('comments'); if (c.active !== hit) activateComment(hit); }
+    else if (c.active) activateComment(null);
+  });
+
+  const box = $('#comments'), idOf = el => el.closest('.c-card')?.dataset.id;
+  box.addEventListener('click', e => {
+    const id = idOf(e.target), b = e.target.closest('[data-c]'); if (!id || !S.cur) return;
+    if (b) return commentAction(b.dataset.c, id, b.closest('.c-reply')?.dataset.rid);
+    if (e.target.matches('textarea') || !getSelection().isCollapsed) return;   // writing, or copying a comment's text
+    if (S.cur.active === id) revealCommentText(id); else activateComment(id, true);
+  });
+  box.addEventListener('input', e => { const id = idOf(e.target), c = S.cur; if (!id || !c) return; if (c.draft?.id === id) c.draft.text = e.target.value; else c.replies[id] = e.target.value; });
+  box.addEventListener('focusin', e => { const id = idOf(e.target); if (e.target.matches('textarea') && S.cur && S.cur.active !== id) activateComment(id); });
+  box.addEventListener('keydown', e => {
+    if (!e.target.matches('textarea')) return;
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitCard(idOf(e.target)); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelCard(idOf(e.target)); }
+  });
+  box.addEventListener('toggle', e => { if (e.target.matches('.c-resolved')) resolvedOpen = e.target.open; }, true);
 }
 
 /* ---------- search ---------- */
@@ -1942,6 +2277,7 @@ function init() {
   if (!window.MdEditor) { document.body.innerHTML = '<p style="padding:30px">The editor (lib/editor.js) failed to load.</p>'; return; }
   ED = makeEditor(); if (S.source) ED.setLive(false);
   applyMode(); $('#btn-mode').hidden = true;
+  initComments();
   const sw = localStorage.getItem('mdv.sidebarW'); if (sw) document.documentElement.style.setProperty('--sidebar-w', sw);
   if (localStorage.getItem('mdv.noRight') === '1') document.body.classList.add('no-right');
   if (localStorage.getItem('mdv.noLeft') === '1') document.body.classList.add('no-left');
@@ -2134,6 +2470,7 @@ function init() {
   document.addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
     if (e.key === 'Escape') hideMenu();
+    if (mod && e.altKey && e.code === 'KeyM' && !modal) { e.preventDefault(); startComment(); return; }
     // file shortcuts work when you're not typing: Ctrl+Z in a note or a text box still undoes typing
     const typing = modal || e.target.closest?.('input, textarea, [contenteditable="true"], .cm-editor');
     const inTree = e.target === $('#tree');
@@ -2161,9 +2498,10 @@ function init() {
     try {
       const r = await readNote(c.path);
       if (S.cur === c && !isDirty()) {
-        Object.assign(c, { text: r.text, savedText: r.text, mtime: r.mtime, crlf: r.crlf });
+        keepDraftAnchor();
+        Object.assign(c, { text: r.text, savedText: r.text, mtime: r.mtime, crlf: r.crlf, threads: r.threads });
         S.contents.set(c.path, r.text);
-        ED.setText(r.text); if (S.mode === 'read') renderView(); renderOutline(); updateStats();
+        ED.setText(r.text); syncComments(true); renderComments(); if (S.mode === 'read') renderView(); renderOutline(); updateStats();
       }
     } catch {}
   });

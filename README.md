@@ -56,6 +56,14 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
   - Moving into a collapsed section, for example with Find or the outline, expands it.
 - **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note.
 
+## Comments
+Comment on any text in a note, as in Google Docs.
+- **Select some text** and click the round comment button that appears next to it, the comment button in the formatting bar, or press **Ctrl+Alt+M**. It works in Live Preview, in table cells and in Reading view.
+- Comments are listed in the right sidebar, in the **Comments** tab next to the Outline, in the order they appear in the note. Click a comment to go to its text, or click highlighted text to see its comment.
+- **Reply** to a comment, mark it as resolved with the **✓**, or delete it with the bin. Ctrl+Enter sends a comment or reply; Esc cancels. Resolved comments move to *Resolved* at the bottom of the tab, where you can reopen or delete them.
+- A comment follows its text as you edit. If you delete the text, the comment stays in the list and says so, and it attaches itself again if the text comes back.
+- Comments are saved **inside the note's own file**, in a hidden block (an HTML comment) at the very end, so they stay with the note when you move, rename, copy or sync it. Other Markdown apps don't show the block in the rendered note, but you'll see it there in the raw Markdown. Deleting a note's last comment removes the block.
+
 ## The sidebar
 - **Click a note** to open it. **Click any other file** to preview it, if it's an image, PDF, Word document (.docx), video, audio or text file.
   - Word documents are shown as pages, with their formatting, tables, images, headers and footers. The preview is read-only. To edit, double-click the file to open it in Word. Older .doc files can't be previewed.
@@ -95,6 +103,7 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 | Ctrl+E | Switch between Live Preview (editing) and Reading view |
 | Ctrl+F | Find / replace in the note |
 | Ctrl+B / Ctrl+I | Bold / italic |
+| Ctrl+Alt+M | Comment on the selected text |
 | Ctrl+N | New note |
 | Ctrl+S | Save now (it also autosaves) |
 | Ctrl+\ | Show or hide the sidebar |
@@ -107,7 +116,7 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 ## Notes support
 - `[[wikilinks]]` (by name anywhere in the folder, as in Obsidian), image, PDF and note embeds.
 - Properties, callouts, math (needs internet for KaTeX), tables, highlights, tags and clickable checkboxes.
-- Outline panel on the right: click a heading to jump to it.
+- Outline tab on the right: click a heading to jump to it.
 - Changes made in File Explorer, OneDrive or Obsidian show up when you switch back to the window. Before saving over a change made elsewhere, the app asks first.
 
 ## Safety

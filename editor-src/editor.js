@@ -147,13 +147,45 @@ function drawTable(wrap, view) {
   wrap.replaceChildren(scroll);
   if (!wrap._wired) { wrap._wired = true; wireTable(wrap, view); }
 }
+// the smallest single change that turns a into b, so positions around it (comments, the cursor) stay put
+function smallChange(a, b, at = 0) {
+  const max = Math.min(a.length, b.length); let s = 0, e = 0;
+  while (s < max && a[s] === b[s]) s++;
+  while (e < max - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
+  return { from: at + s, to: at + a.length - e, insert: b.slice(s, b.length - e) };
+}
+// row by row and cell by cell, because typing in one cell can change the padding of all the others
+function tableChanges(old, src, at, seps = ['\n', /(?<!\\)\|/]) {
+  if (old === src) return [];
+  const [sep, ...rest] = seps, a = sep ? old.split(sep) : [], b = sep ? src.split(sep) : [];
+  if (!sep || a.length !== b.length) return [smallChange(old, src, at)];
+  return a.flatMap((x, i) => { const r = tableChanges(x, b[i], at, rest); at += x.length + 1; return r; });
+}
+// where the text of cell (r, c) sits in the table's Markdown
+function cellSpan(src, r, c) {
+  let at = 0, row = -1;
+  for (const [i, line] of src.split('\n').entries()) {
+    if (i !== 1 && (i === 0 || line.trim()) && ++row === r) {
+      let k = /^\s*\|?/.exec(line)[0].length, col = 0, start = k;
+      for (; k <= line.length; k++) {
+        if (line[k] === '\\' && line[k + 1] === '|') { k++; continue; }
+        if (k < line.length && line[k] !== '|') continue;
+        if (col++ === c) { const t = line.slice(start, k), lead = t.length - t.trimStart().length; return { from: at + start + lead, to: at + start + lead + t.trim().length }; }
+        start = k + 1;
+      }
+      return null;
+    }
+    at += line.length + 1;
+  }
+  return null;
+}
 function commitTable(wrap, view) {
   const src = serializeTable(wrap._t); if (src === wrap._src) return true;
   let from; try { from = view.posAtDOM(wrap); } catch { return false; }
   const old = wrap._src;
   if (view.state.doc.sliceString(from, from + old.length) !== old) { drawTable(wrap, view); return false; }
   wrap._src = src;
-  view.dispatch({ changes: { from, to: from + old.length, insert: src }, userEvent: 'input.type' });
+  view.dispatch({ changes: tableChanges(old, src, from), userEvent: 'input.type' });
   return true;
 }
 function editCell(wrap, r, c, select = false) {
@@ -164,6 +196,7 @@ function editCell(wrap, r, c, select = false) {
   box.focus();
   const sel = getSelection(); const rg = document.createRange(); rg.selectNodeContents(box); if (!select) rg.collapse(false);
   sel.removeAllRanges(); sel.addRange(rg);
+  if (H.onUpdate) H.onUpdate();
   box.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function leaveTable(wrap, view, before) {
@@ -242,6 +275,7 @@ function wireTable(wrap, view) {
     const box = e.target.closest('.cell.editing'); if (!box) return;
     const p = pos(box); box.classList.remove('editing'); box.removeAttribute('contenteditable');
     showCell(box, wrap._t.rows[p[0]][p[1]]);
+    if (H.onUpdate) H.onUpdate();
     setTimeout(() => { if (!wrap.contains(document.activeElement)) wrap._editing = false; }, 0);
   });
   wrap.addEventListener('keydown', e => {
@@ -588,6 +622,80 @@ const folding = [
   EditorView.updateListener.of(u => { if (H.setFolds && u.transactions.some(isFoldChange)) H.setFolds(foldedKeys(u.state)); }),
 ];
 
+/* ---------------- comments ----------------
+   The page keeps the threads (text, replies, resolved); the editor keeps track of the text each one is about. A comment
+   moves along as you type around it. If its text is deleted it becomes "lost": it remembers the text and what was around
+   it (an anchor), and attaches itself again when that text comes back (undo, cut and paste). The same anchors are saved
+   with the note, to find the text again after the note was changed in another app. */
+const CONTEXT = 40, QUOTE_MAX = 400, QUOTE_END = 100;
+export function makeAnchor(text, from, to) {
+  const long = to - from > QUOTE_MAX; // a very long selection is saved as its start and its end
+  return { quote: text.slice(from, long ? from + QUOTE_MAX : to), ...(long ? { quoteEnd: text.slice(to - QUOTE_END, to) } : {}),
+    before: text.slice(Math.max(0, from - CONTEXT), from), after: text.slice(to, to + CONTEXT), pos: from };
+}
+export function findAnchor(text, a) {
+  if (!a || !a.quote) return null;
+  const squash = s => s.replace(/\s+/g, ''), before = squash(a.before || ''), after = squash(a.after || ''), hits = []; // spacing doesn't count
+  for (let i = text.indexOf(a.quote); i >= 0 && hits.length < 2000; i = text.indexOf(a.quote, i + 1)) {
+    let to = i + a.quote.length;
+    if (a.quoteEnd) { const e = text.indexOf(a.quoteEnd, to - QUOTE_END); if (e < 0) continue; to = e + a.quoteEnd.length; }
+    const b = squash(text.slice(Math.max(0, i - 4 * CONTEXT), i)), f = squash(text.slice(to, to + 4 * CONTEXT)); let score = 0;
+    for (let k = 1; k <= before.length && b[b.length - k] === before[before.length - k]; k++) score++;
+    for (let k = 0; k < after.length && f[k] === after[k]; k++) score++;
+    hits.push({ from: i, to, score, dist: Math.abs(i - (a.pos || 0)) });
+  }
+  hits.sort((x, y) => y.score - x.score || x.dist - y.dist);
+  const h = hits[0]; if (!h) return null;
+  // the same words somewhere else don't count, unless what's around them matches or they're distinctive enough
+  if (h.score < Math.min(8, before.length + after.length) && !(hits.length === 1 && a.quote.length >= 12)) return null;
+  return { from: h.from, to: h.to };
+}
+const setCommentsEffect = StateEffect.define(); // { list: [{ id, hidden, from, to } or { id, hidden, lost: anchor }], active: id }
+const commentField = StateField.define({
+  create: () => ({ list: [], active: null, decos: Decoration.none }),
+  update(v, tr) {
+    let { list, active } = v; const set = tr.effects.find(e => e.is(setCommentsEffect));
+    if (set) ({ list, active } = set.value);
+    else if (!tr.docChanged || !list.length) return v;
+    else {
+      let text = null, old = null;
+      const now = () => text ??= tr.newDoc.toString(), was = () => old ??= tr.startState.doc.toString();
+      list = list.map(c => {
+        let lost = c.lost;
+        if (!lost) {
+          const from = tr.changes.mapPos(c.from, 1), to = tr.changes.mapPos(c.to, -1);
+          if (from < to) return { ...c, from, to };
+          lost = makeAnchor(was(), c.from, c.to);
+        }
+        const r = findAnchor(now(), lost);
+        return r ? { id: c.id, hidden: c.hidden, ...r } : { id: c.id, hidden: c.hidden, lost };
+      });
+    }
+    const decos = Decoration.set(list.filter(c => !c.lost && c.from < c.to && (!c.hidden || c.id === active)).map(c =>
+      Decoration.mark({ class: 'cm-comment' + (c.id === active ? ' is-active' : ''), attributes: { 'data-comment': c.id } }).range(c.from, c.to)), true);
+    return { list, active, decos };
+  },
+  provide: f => EditorView.decorations.from(f, v => v.decos),
+});
+// the text a new comment would be about: the selection in the note or in the table cell being edited
+function commentTarget(view) {
+  const { state } = view; let { from, to } = state.selection.main, coords = null;
+  const box = document.activeElement && document.activeElement.closest('.cm-grid .cell.editing');
+  if (box && view.dom.contains(box)) {
+    const sel = getSelection(); if (!sel.rangeCount || sel.isCollapsed) return null;
+    const rg = sel.getRangeAt(0); if (!box.contains(rg.startContainer) || !box.contains(rg.endContainer)) return null;
+    const wrap = box.closest('.cm-grid-widget'), td = box.parentElement, span = cellSpan(wrap._src, +td.dataset.r, +td.dataset.c); if (!span) return null;
+    const upTo = (node, off) => { const r = document.createRange(); r.selectNodeContents(box); r.setEnd(node, off); return cellToMd(r.toString()).length; };
+    const base = view.posAtDOM(wrap) + span.from - (box.textContent.length - box.textContent.trimStart().length);
+    from = base + upTo(rg.startContainer, rg.startOffset); to = base + upTo(rg.endContainer, rg.endOffset);
+    coords = rg.getBoundingClientRect();
+  }
+  const text = state.sliceDoc(from, to); if (!text.trim()) return null;
+  from += text.length - text.trimStart().length; to -= text.length - text.trimEnd().length;
+  coords ||= view.coordsAtPos(state.selection.main.head);
+  return { from, to, top: coords ? coords.top : null };
+}
+
 /* ---------------- clicks on rendered links ---------------- */
 const linkClicks = EditorView.domEventHandlers({
   mousedown(e, view) {
@@ -722,11 +830,11 @@ export function createEditor(parent, hooks) {
       { key: 'Mod-i', run: v => { toggleWrap(v, '*'); return true; } },
     ])),
     keymap.of([...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab, ...defaultKeymap]),
-    folding,
+    folding, commentField,
     focusField, EditorView.focusChangeEffect.of((_s, focusing) => focusEffect.of(focusing)),
     preview.of(live ? livePreviewField : []),
     linkClicks, imageInput, theme,
-    EditorView.updateListener.of(u => { if (u.docChanged && H.onChange) H.onChange(u.state.doc.toString()); }),
+    EditorView.updateListener.of(u => { if (u.docChanged && H.onChange) H.onChange(u.state.doc.toString()); if (H.onUpdate) H.onUpdate(); }),
     EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on' }),
   ];
   const view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: extensions() }) });
@@ -757,7 +865,7 @@ export function createEditor(parent, hooks) {
       if (effects.length) view.dispatch({ effects, selection: inside ? { anchor: 0 } : undefined });
     },
     /** replace the text but keep undo history and scroll position */
-    setText(text) { if (text !== view.state.doc.toString()) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
+    setText(text) { const old = view.state.doc.toString(); if (text !== old) view.dispatch({ changes: smallChange(old, text) }); },
     setLive(on) { live = on; view.dispatch({ effects: preview.reconfigure(on ? livePreviewField : []) }); },
     refresh() { view.dispatch({ effects: refreshEffect.of(null) }); },
     focus() { view.focus(); },
@@ -767,6 +875,24 @@ export function createEditor(parent, hooks) {
       view.dispatch({ selection: select ? { anchor: pos } : undefined, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 40 }) });
     },
     text() { return view.state.doc.toString(); },
+    /** show these comments: [{ id, hidden, anchor }]. One that is already shown stays where it is now, unless reset is set.
+        An anchor is { from, to } or what makeAnchor returned. */
+    setComments(threads, active = null, reset = false) {
+      const have = new Map(reset ? [] : view.state.field(commentField).list.map(c => [c.id, c])); let text = null;
+      const list = threads.map(({ id, hidden, anchor }) => {
+        const cur = have.get(id); if (cur) return { ...cur, hidden };
+        const r = anchor && anchor.to != null ? { from: anchor.from, to: anchor.to } : findAnchor(text ??= view.state.doc.toString(), anchor);
+        return r ? { id, hidden, ...r } : { id, hidden, lost: anchor || {} };
+      });
+      view.dispatch({ effects: setCommentsEffect.of({ list, active }) });
+    },
+    /** where the comments are now: [{ id, hidden, from, to }], or lost instead of from/to if the text is gone */
+    comments() { return view.state.field(commentField).list; },
+    commentTarget() { return commentTarget(view); },
+    /** the editable tables currently drawn: their element, Markdown and position */
+    tables() { return [...view.contentDOM.querySelectorAll('.cm-grid-widget')].map(dom => ({ dom, src: dom._src, from: view.posAtDOM(dom) })); },
+    /** scroll a position into view (opening a collapsed section) without taking the focus */
+    reveal(pos) { view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) }, effects: EditorView.scrollIntoView(Math.min(pos, view.state.doc.length), { y: 'nearest', yMargin: 120 }) }); },
     /** run a toolbar command: bold, italic, strike, highlight, code, link, h1-h3, ul, ol, task, quote, table */
     format(cmd) { if (FORMAT[cmd]) FORMAT[cmd](view); },
   };
