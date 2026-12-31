@@ -203,6 +203,19 @@ body.paper #editor ::-webkit-scrollbar-thumb,body.paper #view::-webkit-scrollbar
 .cm-table-widget,.cm-props-widget,.cm-embed,.cm-math-block,.cm-math-inline{white-space:normal}
 .cm-embed{display:block;margin:4px 0}
 .cm-embed img{max-width:100%;border-radius:4px;display:block}
+.cm-image{display:inline-block;position:relative;max-width:100%;margin:4px 0;vertical-align:bottom;line-height:0;cursor:default}
+.cm-image img{max-width:100%;border-radius:4px;display:block;min-width:16px;min-height:16px}
+.cm-image.center,.cm-image.right{display:block;width:fit-content;margin-left:auto}
+.cm-image.center{margin-right:auto}
+.cm-pic-center{text-align:center}.cm-pic-right{text-align:right}
+.cm-pic-center .cm-image,.cm-pic-right .cm-image{display:inline-block;margin:4px 0}
+.cm-image.selected{outline:2px solid var(--accent);outline-offset:1px}
+.img-handle{position:absolute;width:12px;height:12px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:var(--accent);box-shadow:0 0 3px rgba(0,0,0,.6);opacity:0;transition:opacity .1s}
+.cm-image:hover .img-handle,.cm-image.selected .img-handle,.cm-image.resizing .img-handle{opacity:1}
+.img-handle.nw{left:-6px;top:-6px;cursor:nwse-resize}.img-handle.se{right:-6px;bottom:-6px;cursor:nwse-resize}
+.img-handle.ne{right:-6px;top:-6px;cursor:nesw-resize}.img-handle.sw{left:-6px;bottom:-6px;cursor:nesw-resize}
+.img-size{display:none;position:absolute;left:50%;bottom:8px;transform:translateX(-50%);padding:3px 8px;border-radius:5px;background:rgba(0,0,0,.75);color:#fff;font-size:12px;line-height:1.4;white-space:nowrap;pointer-events:none}
+.cm-image.resizing .img-size{display:block}
 .cm-embed iframe{width:100%;height:600px;border:1px solid var(--border);border-radius:6px;background:#fff}
 .cm-embed .embed-note{margin:4px 0}
 .cm-math-block{text-align:center;padding:6px 0;cursor:text;overflow-x:auto}
@@ -342,6 +355,7 @@ kbd,.kbd{background:var(--bg3);border:1px solid #444;border-radius:4px;padding:1
 .md blockquote{margin:.8em 0;padding:.1em 1em;border-left:3px solid var(--accent);color:var(--muted)}
 .md hr{border:0;border-top:1px solid var(--border);margin:2em 0}
 .md img{max-width:100%;border-radius:4px}
+.md img[data-align]{display:block;margin-left:auto}.md img[data-align=center]{margin-right:auto}
 .md iframe.pdf-embed{width:100%;height:600px;border:1px solid var(--border);border-radius:6px;background:#fff}
 .md table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
 .md th,.md td{border:1px solid var(--border);padding:6px 12px;text-align:left;overflow-wrap:normal;word-break:normal;min-width:3.5em;vertical-align:top}
@@ -477,6 +491,7 @@ details.callout[open]>summary::after{transform:rotate(90deg)}
       <button class="icon-btn" data-fmt="quote" title="Quote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 5v14M9 8h11M9 12h11M9 16h7"/></svg></button>
       <span class="sep"></span>
       <button class="icon-btn" data-fmt="link" title="Link to a note ([[ ]])"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></button>
+      <button class="icon-btn" data-fmt="image" title="Insert picture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5L6 20"/></svg></button>
       <button class="icon-btn" data-fmt="table" title="Insert table"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg></button>
       <span class="sep"></span>
       <button class="icon-btn" id="btn-comment" title="Comment on the selected text (Ctrl+Alt+M)"></button>
@@ -848,6 +863,11 @@ function katexHTML(tex, display) {
   if (window.katex) { try { return katex.renderToString(tex, { displayMode: display, throwOnError: false }); } catch {} }
   return `<code class="math-raw">${esc(display ? '$$' + tex + '$$' : '$' + tex + '$')}</code>`;
 }
+// a picture's description, size and place on the page (see imageParts in the editor)
+function imageAttrs(label, name = '') {
+  const { alt, align, w, h } = MdEditor.imageParts(label);
+  return ` alt="${esc(alt || name)}"${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''}${align ? ` data-align="${align}"` : ''}`;
+}
 function setupMarked() {
   if (!window.marked) return;
   const embedExt = {
@@ -857,9 +877,7 @@ function setupMarked() {
     renderer(t) {
       const { path, sub, alias } = parseLink(t.target);
       if (IMG_RE.test(path)) {
-        let size = ''; const sm = /^(\d+)(?:x(\d+))?$/.exec(alias);
-        if (sm) size = ` width="${sm[1]}"` + (sm[2] ? ` height="${sm[2]}"` : '');
-        return `<img class="md-img" data-local="${esc(path)}" alt="${esc(alias && !sm ? alias : path)}"${size}>`;
+        return `<img class="md-img" data-local="${esc(path)}"${imageAttrs(alias, path)}>`;
       }
       if (resolveNote(path || RC.path, RC.path)) return `<div class="embed-note" data-note="${esc(path || RC.path)}" data-sub="${esc(sub)}"></div>`;
       return `<a class="embed-file" data-att="${esc(path)}">📎 ${esc(alias || path)}</a>`;
@@ -909,8 +927,8 @@ function setupMarked() {
     extensions: [embedExt, wikiExt, hlExt, mathBlockExt, mathInlineExt, tagExt],
     renderer: {
       image(href, title, text) {
-        if (/^(https?:|data:|blob:)/i.test(href)) return false;
-        return `<img class="md-img" data-local="${esc(safeDecode(href))}" alt="${esc(text)}">`;
+        if (/^(https?:|data:|blob:)/i.test(href)) return `<img class="md-img" src="${esc(href)}"${imageAttrs(text)}>`;
+        return `<img class="md-img" data-local="${esc(safeDecode(href))}"${imageAttrs(text)}>`;
       },
     },
   });
@@ -1001,7 +1019,7 @@ function postProcess(el, notePath, depth) {
   for (const img of el.querySelectorAll('img[data-local]')) {
     const p = resolveAttachment(img.dataset.local, notePath);
     if (!p) { const s = document.createElement('span'); s.className = 'embed-file'; s.textContent = '🖼 missing: ' + img.dataset.local; img.replaceWith(s); continue; }
-    img.src = rawURL(p, S.entries.get(p)?.mtime || '');
+    img.src = rawURL(p, S.entries.get(p)?.mtime || ''); img.dataset.path = p;
   }
   for (const a of el.querySelectorAll('a.embed-file[data-att]')) {
     const p = resolveAttachment(a.dataset.att, notePath);
@@ -1506,16 +1524,18 @@ function makeEditor() {
       const r = resolveNote(p, from) || resolveAttachment(p, from);
       if (r) openPath(r, { sub }); else toast(notFoundMsg(p, from), 5000);
     },
+    image: (target, isMd) => {   // a picture we can show: { src, path (if it's a file here) }
+      if (isMd) target = target.replace(/^<|>$/g, '');
+      if (isMd && /^(https?:|data:image\/)/i.test(target)) return { src: target };
+      const p = resolveAttachment(isMd ? safeDecode(target) : parseLink(target).path, S.cur ? S.cur.path : '');
+      return p && IMG_RE.test(p) ? { src: rawURL(p, S.entries.get(p)?.mtime || ''), path: p } : null;
+    },
+    imageItems: (img, md) => imageItems(img, md), copyImage: (img, md) => copyImage(img, md), ownImage: html => ownImage(html),
+    askText: (title, value) => askText(title, value), pickImages: () => pickImages(),
     embed: (target, alias, isMdImage) => {
       const from = S.cur ? S.cur.path : '';
-      if (isMdImage && /^(https?:|data:)/i.test(target)) { const i = document.createElement('img'); i.src = target; return i; }
       const t = isMdImage ? safeDecode(target) : parseLink(target).path;
       const att = resolveAttachment(t, from);
-      if (att && IMG_RE.test(att)) {
-        const i = document.createElement('img'); i.src = rawURL(att, S.entries.get(att)?.mtime || '');
-        const sm = /^(\d+)(?:x(\d+))?$/.exec(alias || ''); if (sm) { i.width = +sm[1]; if (sm[2]) i.height = +sm[2]; }
-        return i;
-      }
       if (att && extOf(att) === 'pdf') { const f = document.createElement('iframe'); f.src = rawURL(att); return f; }
       const sub = isMdImage ? '' : parseLink(target).sub;
       const note = isMdImage ? null : resolveNote(t || from, from);
@@ -1593,6 +1613,35 @@ async function saveImage(file) {
   }
   return null;
 }
+function pickImages() {
+  return new Promise(done => {
+    const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = Object.keys(IMG_TYPES).join();
+    i.onchange = () => done([...i.files]); i.oncancel = () => done([]); i.click();
+  });
+}
+/* Copying a picture: the picture itself for other apps, and we remember which one it was, so pasting it into a note again
+   uses the same file and size instead of saving a second copy. */
+let copiedImage = null;   // { tail: the end of the copied picture's data, md, path }
+async function copyImage({ src, path }, md) {
+  try {
+    const img = new Image(); img.src = src; await img.decode();
+    const c = document.createElement('canvas'), k = extOf(path) === 'svg' ? 2 : 1; c.width = (img.naturalWidth || 300) * k; c.height = (img.naturalHeight || 150) * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const png = await new Promise(r => c.toBlob(r, 'image/png')), url = c.toDataURL('image/png'), { w } = MdEditor.imageParts(parseImage(md));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png, 'text/html': new Blob([`<img src="${url}" alt="${esc(nameOf(path))}"${w ? ` width="${w}"` : ''}>`], { type: 'text/html' }) })]);
+    copiedImage = { tail: url.slice(-400), md, path }; toast('Picture copied'); return true;
+  } catch (e) { toast('Could not copy the picture: ' + e.message, 5000); return false; }
+}
+const parseImage = md => md.startsWith('![[') ? parseLink(md.slice(3, -2)).alias : /^!\[([^\]]*)\]/.exec(md)?.[1] || '';
+function ownImage(html) {
+  const c = copiedImage; if (!html || !c || !S.cur || !html.includes(c.tail)) return null;
+  const target = c.md.startsWith('![[') ? parseLink(c.md.slice(3, -2)).path : safeDecode(/\]\(<?([^)>]*)/.exec(c.md)?.[1] || '');
+  return resolveAttachment(target, S.cur.path) === c.path ? c.md : null;   // the link may not lead there from this note
+}
+const imageItems = (img, md) => [
+  img.path ? { label: 'Copy picture', action: () => copyImage(img, md) } : { label: 'Copy the picture\'s address', action: () => copyText(img.src) },
+  ...(img.path ? [{ label: 'Open in default app', action: () => openExternal(img.path) }, { label: 'Show in File Explorer', action: () => reveal(img.path) }]
+    : /^https?:/i.test(img.src) ? [{ label: 'Open in the browser', action: () => window.open(img.src, '_blank', 'noopener') }] : []),
+];
 function scrollEditorToHeading(sub) {
   const want = slug(sub.split('#').pop()); const lines = S.cur.text.split('\n'); let pos = 0;
   for (const l of lines) { const m = /^#{1,6}\s+(.*)$/.exec(l); if (m && slug(m[1]) === want) { ED.goTo(pos); ED.focus(); return; } pos += l.length + 1; }
@@ -1756,8 +1805,8 @@ function updateStats() {
   const sel = selectedText(), of = (n, total, what) => (sel ? n.toLocaleString() + ' of ' : '') + `${total.toLocaleString()} ${what}${total === 1 ? '' : 's'}`;
   $('#st-words').textContent = of(countWords(sel), countWords(S.cur.text), 'word') + ' · ' + of(sel.length, S.cur.text.length, 'character');
 }
-// something with a letter or digit in it, so list bullets, "##" and table lines don't count as words
-const countWords = text => (parseFrontmatter(text).body.match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
+// something with a letter or digit in it, so list bullets, "##" and table lines don't count as words. Nor do pictures.
+const countWords = text => (parseFrontmatter(text).body.replace(/!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g, '').match(/\S*[\p{L}\p{N}]\S*/gu) || []).length;
 // what's selected in the note: in the editor, in a table cell or in Reading view
 function selectedText() {
   const sel = getSelection(), within = el => !!el && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer);
@@ -2537,6 +2586,7 @@ async function deletePath(path) {
   forgetInGroups(path); saveGroups();
   await refresh(true, [rootOf(path)]); renderTree(); toast('Moved to the Recycle Bin');
 }
+function copyText(t) { navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast(t, 6000)); }
 function copyPath(path) { navigator.clipboard.writeText(absPath(path)).then(() => toast('Path copied'), () => toast(absPath(path), 6000)); }
 
 /* ---------- modal: quick switcher, text prompt, confirm ---------- */
@@ -2915,6 +2965,10 @@ function init() {
     else if (!/^[a-z][a-z0-9+.-]*:/i.test(a.getAttribute('href') || '')) { e.preventDefault(); toast(notFoundMsg(safeDecode(a.getAttribute('href') || ''), S.cur?.path), 5000); }   // a link to a file that isn't listed
   });
   $('#view').addEventListener('auxclick', e => { const a = e.target.closest('a.internal-link'); if (a && e.button === 1) { e.preventDefault(); followLink(a, true); } });
+  $('#view').addEventListener('contextmenu', e => {
+    const i = e.target.closest('img.md-img'); if (!i) return; e.preventDefault(); e.stopPropagation();
+    showMenu(e.clientX, e.clientY, imageItems({ src: i.src, path: i.dataset.path }, i.dataset.path ? `![[${basename(i.dataset.path)}${i.getAttribute('width') ? '|' + i.getAttribute('width') : ''}]]` : ''));
+  });
   $('#view').addEventListener('change', e => { if (e.target.matches('input[type=checkbox][data-idx]')) toggleTask(+e.target.dataset.idx); });
   $('#fileview').addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b || !S.active) return;

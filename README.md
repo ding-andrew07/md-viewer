@@ -57,7 +57,12 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
   - It works in Reading view too. Each note remembers which headings are collapsed.
   - Ctrl+Shift+[ collapses the heading the cursor is on, and Ctrl+Shift+] expands it. Ctrl+Alt+[ and Ctrl+Alt+] collapse or expand them all, as do *Collapse/Expand all headings in this note* in the gear menu.
   - Moving into a collapsed section, for example with Find or the outline, expands it.
-- **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note.
+- **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note. The picture button in the formatting bar inserts one from a file.
+- **Pictures**: click one to select it, then drag a corner to resize it. Double-click a corner to go back to its original size.
+  - Right-click a picture to set its width, align it left, centre or right, copy it, open it, describe it (alt text) or remove it. Delete and Backspace remove it too. The file stays in the Attachments folder.
+  - Ctrl+C and Ctrl+X copy or cut the selected picture, to put it elsewhere in a note or in another app.
+  - The size and alignment are saved in the link, for example `![[photo.png|center|300]]`. Obsidian shows the same size, but not the alignment. They're kept when you export or print.
+  - To edit the link itself, turn on Source mode in the gear menu.
 
 - **Paste formatted text** from Word, Google Docs, Excel, a web page or an email, and its headings, bold, links, lists and tables are kept, as Markdown. Pictures inside pasted text are only kept if they're on the internet; paste the others one at a time. **Ctrl+Shift+V** pastes plain text.
 

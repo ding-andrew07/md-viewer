@@ -8,6 +8,7 @@ const isBlock = n => n.nodeType === 1 && /^(P|H[1-6]|UL|OL|LI|BLOCKQUOTE|PRE|HR|
 const tick = n => n.type !== 'checkbox' ? '' : (n.checked ? '☑' : '☐') + (/^\s/.test(n.nextSibling?.data || '') ? '' : ' ');
 const texOf = n => (n.querySelector('annotation')?.textContent || n.textContent).trim();
 
+const placeOf = p => { const k = [...p.childNodes].filter(n => n.nodeType === 1 || n.data?.trim()); return k.length === 1 && k[0].localName === 'img' && k[0].dataset.align || ''; };   // a picture on its own, centred or on the right
 // leave out what only makes sense in the app, in place: properties, arrows, PDF frames, links to other notes (their text stays)
 function tidy(root) {
   root.querySelectorAll('.properties, .fold-toggle, .fold-more, .embed-title, iframe, script, style').forEach(e => e.remove());
@@ -28,7 +29,8 @@ function toHTML(root, images = new Map()) {
     if (c.contains('callout')) return `<blockquote style="margin-left:24pt"><p><b>${esc(n.querySelector('.callout-title > span:last-child')?.textContent || '')}</b></p>${kids(n.querySelector('.callout-content') || n)}</blockquote>`;
     if (t === 'input') return tick(n);
     if (t === 'br' || t === 'hr') return `<${t}>`;
-    if (t === 'img') { const i = images.get(n); return i ? `<img src="${i.url}" alt="${esc(n.alt)}" width="${Math.min(i.w, 620)}">` : isWeb(n.getAttribute('src')) ? `<img src="${esc(n.src)}" alt="${esc(n.alt)}">` : ''; }
+    if (t === 'img') { const i = images.get(n); return i ? `<img src="${i.url}" alt="${esc(n.alt)}" width="${Math.min(i.w, 620)}">` : isWeb(n.getAttribute('src')) ? `<img src="${esc(n.src)}" alt="${esc(n.alt)}"${n.getAttribute('width') ? ` width="${esc(n.getAttribute('width'))}"` : ''}>` : ''; }
+    if (t === 'p' && placeOf(n)) return `<p style="text-align:${placeOf(n)}">${kids(n)}</p>`;
     if (t === 'a') return `<a href="${esc(n.getAttribute('href'))}">${kids(n)}</a>`;
     if (t === 'code' && n.parentElement?.localName !== 'pre') return `<code style="font-family:Consolas,monospace">${kids(n)}</code>`;
     if (t === 'pre') return `<pre style="font-family:Consolas,monospace;font-size:10pt">${kids(n)}</pre>`;
@@ -160,6 +162,7 @@ function documentXML(root, images, page) {
     }
     const eq = n.querySelector(':scope > .katex-display'); // an equation on a line of its own
     if (t === 'p' && eq && n.children.length === 1 && n.textContent.trim() === eq.textContent.trim() && eq.querySelector('math')) return para(`<m:oMathPara><m:oMath>${omml(eq.querySelector('math'))}</m:oMath></m:oMathPara>`, at);
+    if (t === 'p' && placeOf(n)) return para([...n.childNodes].map(x => inline(x, f, at)).join(''), at, { align: placeOf(n) });
     return blocks(n, at, f);
   };
   const list = (n, at, f) => {

@@ -3,7 +3,7 @@
 // Build with `npm run build` -> ../lib/editor.js (exposes window.MdEditor.createEditor).
 import { EditorState, EditorSelection, StateField, StateEffect, Compartment, Prec } from '@codemirror/state';
 import { EditorView, Decoration, WidgetType, keymap, drawSelection, dropCursor, runScopeHandlers } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { syntaxTree, ensureSyntaxTree, syntaxHighlighting, HighlightStyle, indentUnit, codeFolding, foldService, foldEffect, unfoldEffect, foldedRanges, foldKeymap } from '@codemirror/language';
 import { markdown, markdownLanguage, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
 import { search, searchKeymap, SearchQuery, setSearchQuery, getSearchQuery, findNext, findPrevious, replaceNext, replaceAll, openSearchPanel, closeSearchPanel } from '@codemirror/search';
@@ -318,6 +318,89 @@ function resizeColumn(wrap, handle, e) {
   addEventListener('mousemove', move); addEventListener('mouseup', up);
 }
 
+/* ---------------- pictures ----------------
+   A picture is one object, as in Word: click to select it, drag a corner to resize it, right-click for the rest. Its size
+   and place on the page are saved after a |, as Obsidian does it: ![[cat.png|center|300]] or ![A cat|300](cat.png). */
+export function imageParts(label) {
+  const p = String(label || '').split('|').map(s => s.trim()).filter(Boolean), out = { alt: '', align: '', w: 0, h: 0 };
+  const m = /^(\d+)(?:x(\d+))?$/.exec(p[p.length - 1] || ''); if (m && +m[1] >= 16) { out.w = +m[1]; out.h = +(m[2] || 0); p.pop(); } // (![1](x.png) is a picture called "1")
+  const i = p.findIndex(s => /^(left|center|right)$/i.test(s)); if (i >= 0) out.align = p.splice(i, 1)[0].toLowerCase().replace('left', '');
+  out.alt = p.join('|'); return out;
+}
+export const imageLabel = ({ alt, align, w, h }) => [alt, align, w ? w + (h ? 'x' + h : '') : ''].filter(Boolean).join('|');
+class ImageWidget extends WidgetType {
+  // src: its Markdown, which is pre + label + post; img: { src, path } from the page
+  constructor(o) { super(); Object.assign(this, o); }
+  eq(o) { return o.src === this.src && o.img.src === this.img.src && o.selected === this.selected; }
+  toDOM(view) {
+    const box = el('span', 'cm-image'), img = document.createElement('img'); img.draggable = false; box.append(img);
+    for (const c of ['nw', 'ne', 'sw', 'se']) { const h = el('span', 'img-handle ' + c); h.title = 'Drag to resize · double-click for the original size'; box.append(h); }
+    box.append(el('span', 'img-size')); this.draw(box);
+    img.addEventListener('load', () => view.requestMeasure());
+    box.addEventListener('mousedown', e => {
+      if (e.button !== 0 && e.button !== 2) return;
+      e.preventDefault(); selectImage(box, view);
+      const h = e.button === 0 && e.target.closest('.img-handle'); if (h) resizeImage(box, view, h, e);
+    });
+    box.addEventListener('dblclick', e => { if (e.target.closest('.img-handle')) changeImage(box, view, p => { p.w = p.h = 0; }); });
+    box.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); imageMenu(box, view, e.clientX, e.clientY); });
+    return box;
+  }
+  updateDOM(box) { if (box._w.img.src !== this.img.src) return false; this.draw(box); return true; }
+  draw(box) {
+    const p = imageParts(this.label), img = box.firstChild; box._w = this;
+    if (img.getAttribute('src') !== this.img.src) img.src = this.img.src;
+    img.alt = p.alt; img.removeAttribute('style');
+    for (const [k, v] of [['width', p.w], ['height', p.h]]) if (v) img.setAttribute(k, v); else img.removeAttribute(k);
+    box.className = 'cm-image' + (p.align ? ' ' + p.align : '') + (this.selected ? ' selected' : '');
+  }
+  ignoreEvent() { return true; }
+}
+function imageRange(box, view) { // where it is now, or null
+  try { const from = view.posAtDOM(box), to = from + box._w.src.length; return view.state.sliceDoc(from, to) === box._w.src ? { from, to } : null; } catch { return null; }
+}
+function selectImage(box, view) { const r = imageRange(box, view); if (r) view.dispatch({ selection: { anchor: r.from, head: r.to } }); view.focus(); }
+function changeImage(box, view, fn) {
+  const r = imageRange(box, view), w = box._w; if (!r) return;
+  const p = imageParts(w.label); fn(p); const label = imageLabel(p), insert = w.pre + (w.wiki && label ? '|' : '') + label + w.post;
+  if (insert !== w.src) view.dispatch({ changes: { ...r, insert }, selection: { anchor: r.from, head: r.from + insert.length }, annotations: isolateHistory.of('full'), userEvent: 'input' });
+  else w.draw(box);
+}
+// how wide a picture can be here
+function imageRoom(box) { const l = box.closest('.cm-line'), s = getComputedStyle(l); return Math.floor(l.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)); }
+function resizeImage(box, view, handle, e) {
+  const img = box.firstChild, { width, height } = img.getBoundingClientRect(), room = imageRoom(box), note = box.querySelector('.img-size'); if (!width || !height) return;
+  const dir = (/w/.test(handle.className.slice(-2)) ? -1 : 1) * (box.classList.contains('center') ? 2 : 1), startX = e.clientX; // (a centred one grows on both sides)
+  let w = 0;
+  const move = ev => {
+    if (!w && Math.abs(ev.clientX - startX) < 3) return;
+    w = Math.round(Math.max(Math.min(32, width), Math.min(room, width + dir * (ev.clientX - startX))));
+    img.style.width = w + 'px'; img.style.height = w * height / width + 'px'; box.classList.add('resizing');
+    note.textContent = `${w} × ${Math.round(w * height / width)}`; view.requestMeasure();
+  };
+  const end = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); removeEventListener('keydown', esc, true); box.classList.remove('resizing'); };
+  const up = () => { end(); if (w) changeImage(box, view, p => { p.h = p.h && Math.round(w * height / width); p.w = w; }); };
+  const esc = ev => { if (ev.key !== 'Escape') return; ev.preventDefault(); ev.stopPropagation(); end(); box._w.draw(box); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up); addEventListener('keydown', esc, true);
+}
+function imageMenu(box, view, x, y) {
+  if (!H.menu) return;
+  const p = imageParts(box._w.label), { img, src } = box._w, room = imageRoom(box), size = w => () => changeImage(box, view, q => { q.w = w; q.h = 0; }), place = a => () => changeImage(box, view, q => { q.align = a; });
+  const part = (label, k) => ({ label, checked: Math.abs(p.w - room * k) < 2, action: size(Math.round(room * k)) });
+  H.menu(x, y, [part('Quarter of the page width', .25), part('Half of the page width', .5), part('Full page width', 1), { label: 'Original size', checked: !p.w, action: size(0) }, '-',
+    { label: 'Align left', checked: !p.align, action: place('') }, { label: 'Align centre', checked: p.align === 'center', action: place('center') }, { label: 'Align right', checked: p.align === 'right', action: place('right') }, '-',
+    ...(H.imageItems ? H.imageItems(img, src) : []),
+    ...(H.askText ? [{ label: 'Description (alt text)…', action: async () => { const v = await H.askText('Describe this picture', p.alt); if (v != null) changeImage(box, view, q => { q.alt = v.replace(/[[\]|\n]/g, ' ').trim(); }); } }] : []), '-',
+    { label: 'Remove from note', danger: true, action: () => { const r = imageRange(box, view); if (r) view.dispatch({ changes: r, userEvent: 'delete' }); view.focus(); } }]);
+}
+const imageSets = new WeakMap(); // decorations -> just the pictures: the cursor steps over them
+const imagesIn = state => { const d = state.field(livePreviewField, false); return (d && imageSets.get(d)) || Decoration.none; };
+function selectedImage(state) { // the picture that is the whole selection, if it's that
+  const { from, to } = state.selection.main; let hit = null;
+  if (from !== to) imagesIn(state).between(from, to, (a, b, d) => { if (a === from && b === to) hit = d.spec.widget; });
+  return hit;
+}
+
 /* ---------------- building the decorations ---------------- */
 const refreshEffect = StateEffect.define();
 // raw markdown only shows on the cursor's line while the editor has focus (so a freshly opened note looks fully rendered)
@@ -327,7 +410,7 @@ const focusField = StateField.define({ create: () => false, update(v, tr) { for 
 function buildDecorations(state) {
   const doc = state.doc, text = doc.toString();
   const tree = ensureSyntaxTree(state, doc.length, 200) || syntaxTree(state);
-  const decos = [], blocks = [], code = [];
+  const decos = [], blocks = [], code = [], images = [];
 
   // lines touched by the selection show raw markdown
   const active = new Set();
@@ -342,6 +425,11 @@ function buildDecorations(state) {
   const replaceWith = (from, to, widget) => decos.push(Decoration.replace({ widget }).range(from, to));
   const after = (pos, widget) => decos.push(Decoration.widget({ widget, side: 1 }).range(pos));
   const blockReplace = (from, to, widget) => { blocks.push([from, to]); decos.push(Decoration.replace({ widget, block: true }).range(from, to)); };
+  const picture = (from, to, o) => {
+    const s = state.selection.main, d = Decoration.replace({ widget: new ImageWidget({ ...o, src: text.slice(from, to), selected: !s.empty && s.from <= from && s.to >= to }) }).range(from, to);
+    decos.push(d); images.push(d);
+    const align = imageParts(o.label).align, line = doc.lineAt(from); if (align && line.text.trim() === text.slice(from, to)) lineDeco(from, 'cm-pic-' + align); // on its own: the line is centred, not the picture in it
+  };
   const fullLines = (from, to) => [doc.lineAt(from).from, doc.lineAt(to).to];
 
   // note title at the top, like Obsidian's inline title
@@ -425,7 +513,8 @@ function buildDecorations(state) {
       }
       case 'Image': {
         const url = node.getChild('URL'); if (!url) return false;
-        const href = doc.sliceString(url.from, url.to);
+        const href = doc.sliceString(url.from, url.to), marks = node.getChildren('LinkMark'), img = H.image && H.image(href, true);
+        if (img && marks.length > 1) { picture(from, to, { img, pre: '![', label: text.slice(marks[0].to, marks[1].from), post: text.slice(marks[1].from, to) }); return false; }
         const w = new DomWidget('img:' + href, () => { const s = el('span', 'cm-embed'); const e = H.embed ? H.embed(href, '', true) : null; if (e) s.appendChild(e); return s; });
         if (isActive(from)) after(to, w); else replaceWith(from, to, w);
         return false;
@@ -497,6 +586,7 @@ function buildDecorations(state) {
     const inner = m[2].replace(/\\\|/g, '|'); const pipe = inner.indexOf('|');
     const target = pipe >= 0 ? inner.slice(0, pipe) : inner; const alias = pipe >= 0 ? inner.slice(pipe + 1) : '';
     if (m[1]) { // embed
+      const img = H.image && H.image(target.trim(), false); if (img) { picture(from, to, { img, wiki: true, pre: '![[' + target, label: alias, post: ']]' }); continue; }
       const w = new DomWidget('emb:' + inner, () => { const s = el('span', 'cm-embed'); const e = H.embed ? H.embed(target.trim(), alias.trim(), false) : null; if (e) s.appendChild(e); return s; });
       if (isActive(from)) { mark(from, to, 'cm-embed-src'); after(to, w); } else replaceWith(from, to, w);
       continue;
@@ -525,7 +615,7 @@ function buildDecorations(state) {
   // the blank line between two paragraphs is drawn as a small gap
   const cur = state.field(focusField, false) && state.selection.main.empty ? doc.lineAt(state.selection.main.head).number : 0;
   for (const run of lineInfo(state).runs) for (let n = run.a; n <= run.b; n++) if (isGapIn(run, n, cur)) lineDeco(doc.line(n).from, 'cm-gap');
-  return Decoration.set(decos, true);
+  const set = Decoration.set(decos, true); imageSets.set(set, Decoration.set(images, true)); return set;
 }
 
 const livePreviewField = StateField.define({
@@ -534,7 +624,7 @@ const livePreviewField = StateField.define({
     if (tr.docChanged || tr.selection || tr.effects.some(e => e.is(refreshEffect) || e.is(focusEffect)) || syntaxTree(tr.state) !== syntaxTree(tr.startState)) return safeBuild(tr.state);
     return value;
   },
-  provide: f => EditorView.decorations.from(f),
+  provide: f => [EditorView.decorations.from(f), EditorView.atomicRanges.of(view => imagesIn(view.state))],
 });
 function safeBuild(state) { try { return buildDecorations(state); } catch (e) { console.error('live preview', e); return Decoration.none; } }
 
@@ -689,7 +779,7 @@ const commentField = StateField.define({
 });
 // the text a new comment would be about: the selection in the note or in the table cell being edited
 function commentTarget(view) {
-  const { state } = view; let { from, to } = state.selection.main, coords = null;
+  const { state } = view; let { from, to } = state.selection.main, coords = null; if (selectedImage(state)) return null;
   const box = document.activeElement && document.activeElement.closest('.cm-grid .cell.editing');
   if (box && view.dom.contains(box)) {
     const sel = getSelection(); if (!sel.rangeCount || sel.isCollapsed) return null;
@@ -731,6 +821,8 @@ async function insertImages(view, files, at) {
 }
 const imageInput = EditorView.domEventHandlers({
   paste(e, view) {
+    const own = H.ownImage && e.clipboardData && H.ownImage(e.clipboardData.getData('text/html')); // a picture copied from a note: the same file and size again
+    if (own) { e.preventDefault(); view.dispatch(view.state.replaceSelection(own), { scrollIntoView: true, userEvent: 'input.paste' }); return true; }
     const rich = richText(e.clipboardData, view.state);
     if (rich) { e.preventDefault(); insertBlocks(view, rich); if (rich.lostImages && H.lostImages) H.lostImages(rich.lostImages); return true; }
     const files = imageFiles(e.clipboardData); if (!files.length || e.clipboardData.getData('text/plain').trim()) return false; // (Excel and Word add a picture of the text)
@@ -787,6 +879,12 @@ function insertBlocks(view, { blocks }) {
 function copyRich(e, view, cut = false) {
   const { state } = view, sel = state.selection; if (sel.ranges.length !== 1 || sel.main.empty || !H.toHTML || !state.field(livePreviewField, false)) return false;
   if (e.target.closest && e.target.closest('.cell.editing, .title-edit, input, textarea')) return false;
+  const pic = H.copyImage && selectedImage(state);
+  if (pic && pic.img.path) { // (one on the internet is copied as Markdown and HTML, like text)
+    e.preventDefault();
+    H.copyImage(pic.img, pic.src).then(ok => { const now = selectedImage(view.state); if (ok && cut && now && now.src === pic.src) view.dispatch({ changes: view.state.selection.main, scrollIntoView: true, userEvent: 'delete.cut' }); });
+    return true;
+  }
   const text = state.sliceDoc(sel.main.from, sel.main.to); let html; try { html = H.toHTML(text); } catch (err) { console.error('copy', err); return false; }
   e.clipboardData.setData('text/plain', text.replace(/\n/g, '\r\n')); e.clipboardData.setData('text/html', html); e.clipboardData.setData(OWN, '1');
   e.preventDefault();
@@ -1136,7 +1234,7 @@ const FORMAT = {
   ...Object.fromEntries(Object.keys(INLINE).map(k => [k, v => toggleInline(v, k)])), link: v => toggleWrap(v, '[[', ']]'),
   h1: v => setLineKind(v, 'h1'), h2: v => setLineKind(v, 'h2'), h3: v => setLineKind(v, 'h3'),
   ul: v => setLineKind(v, 'ul'), ol: v => setLineKind(v, 'ol'), task: v => setLineKind(v, 'task'), quote: v => setLineKind(v, 'quote'),
-  table: v => insertTable(v),
+  table: v => insertTable(v), image: async v => { const files = H.pickImages ? await H.pickImages() : []; if (files.length) { await insertImages(v, files, null); v.focus(); } },
 };
 
 /* ---------------- public API ---------------- */
