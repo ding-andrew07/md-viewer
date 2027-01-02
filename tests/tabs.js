@@ -6,7 +6,7 @@
  await openPath('A.md'); ok('one tab', names() === '*A', names());
  await openPath('B.md'); ok('a click opens in the same tab', names() === '*B', names()); goBack(); await wait(); ok('back', names() === '*A', names());
  // edit, then go to another tab and come back: undo, cursor and scroll position are still there
- v.dispatch({ changes: { from: 0, insert: 'Edited. ' }, userEvent: 'input' }); const at = ED.text().indexOf('Paragraph 90'); v.dispatch({ selection: { anchor: at }, effects: [] }); ED.reveal(at); await wait(300); const top = v.scrollDOM.scrollTop, first = () => v.lineBlockAtHeight(v.scrollDOM.scrollTop - v.documentPadding.top).from, seen = first();
+ v.dispatch({ changes: { from: 0, insert: 'Edited. ' }, userEvent: 'input' }); const at = ED.text().indexOf('Paragraph 90'); v.dispatch({ selection: { anchor: at }, effects: [] }); ED.reveal(at); for (let i = 0; i < 40 && !v.scrollDOM.scrollTop; i++) await wait(50); await wait(300); const top = v.scrollDOM.scrollTop, first = () => v.lineBlockAtHeight(v.scrollDOM.scrollTop - v.documentPadding.top).from, seen = first();
  document.querySelector('#tree .tree-item.file[data-path="C.md"]').dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true })); await wait(300); ok('middle-click opens a new tab', names() === 'A *C' && ED.text() === 'sea\n', names());
  ok('left note was saved', (await (await api('GET', rawURL('A.md', 1))).text()).startsWith('Edited. '));
  await openPath('A.md'); await wait(300); ok('an open note goes to its tab', names() === '*A C', names()); ok('scroll position', top > 500 && first() === seen, [top, v.scrollDOM.scrollTop, seen, first()]); ok('cursor', v.state.selection.main.head === at);
