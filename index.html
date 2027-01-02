@@ -305,6 +305,13 @@ kbd,.kbd{background:var(--bg3);border:1px solid #444;border-radius:4px;padding:1
 #right{background:var(--bg2);border-left:1px solid var(--border);overflow:auto;padding:12px 10px 40px;min-width:0}
 .outline-item{font-size:13px;color:var(--muted);padding:3px 6px;border-radius:4px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .outline-item:hover{background:var(--hover);color:var(--text)}
+.outline-item{position:relative}
+.outline-item[hidden]{display:none}
+.ol-toggle{position:absolute;top:0;bottom:0;width:18px;margin-left:-18px;display:flex;align-items:center;justify-content:center;color:var(--faint);opacity:0}
+.ol-toggle svg{width:12px;height:12px;transition:transform .12s}
+.ol-toggle:hover{color:var(--text)}
+.outline-item.parent .ol-toggle,.outline-item.folded .ol-toggle,.outline-item:hover .ol-toggle{opacity:1}
+.outline-item.folded .ol-toggle svg{transform:rotate(-90deg)}
 
 /* ---------- comments ---------- */
 .right-tabs{display:flex;gap:2px;margin:0 0 8px}
@@ -1659,9 +1666,10 @@ function renderView(sub, keepScroll = true) {
 /* ---------- collapsed headings, remembered per note (the editor and Reading view share them) ---------- */
 function getFolds() { if (!S.cur) return []; try { return JSON.parse(localStorage.getItem(key('folds', S.cur.path)) || '{}')[S.cur.path] || []; } catch { return []; } }
 function setFolds(keys) {
-  if (!S.cur) return; const all = readJSON(key('folds', S.cur.path), {});
+  if (!S.cur || JSON.stringify(keys) === JSON.stringify(getFolds())) return; const all = readJSON(key('folds', S.cur.path), {});
   if (keys.length) all[S.cur.path] = keys; else delete all[S.cur.path];
   localStorage.setItem(key('folds', S.cur.path), JSON.stringify(all));
+  queueMicrotask(renderOutline);   // once the editor has passed on any change to the text
 }
 const FOLD_SVG = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function addReadingFolds(md) {
@@ -1685,6 +1693,7 @@ function addReadingFolds(md) {
     }
   };
   const toggle = h => { folded.has(h.key) ? folded.delete(h.key) : folded.add(h.key); setFolds([...folded]); apply(); };
+  addReadingFolds.toggle = k => { const h = heads.find(h => h.key === k && h.hasBody); if (h) toggle(h); };
   addReadingFolds.reveal = el => {   // open the collapsed sections el is in
     const i = kids.findIndex(k => k.contains(el));
     while (i >= 0 && kids[i].classList.contains('fold-hidden')) { const h = heads.filter(h => h.e.classList.contains('folded') && kids.indexOf(h.e) < i).pop(); if (!h) return; toggle(h); }
@@ -1820,12 +1829,14 @@ function setStatusLeft(t) { $('#st-left').textContent = t; }
 
 /* ---------- outline ---------- */
 function headingsOf(text) {
-  const out = []; let fence = false;
+  const out = [], seen = {}; let fence = false;
   for (const line of parseFrontmatter(text).body.split('\n')) {
+    const m = !fence && /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!m && line.trim() && out.length) out[out.length - 1].hasText = true;
     if (/^\s*(```|~~~)/.test(line)) { fence = !fence; continue; }
-    if (fence) continue;
-    const m = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (m) out.push({ level: m[1].length, text: m[2].replace(/\[\[([^\]|]*\|)?([^\]]+)\]\]/g, '$2').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`=]/g, '') });
+    if (!m) continue;
+    const k = m[1].length + '|' + MdEditor.foldKeyText(m[2]); seen[k] = (seen[k] || 0) + 1;   // the same keys as in the editor
+    out.push({ key: seen[k] > 1 ? k + '|' + seen[k] : k, level: m[1].length, text: m[2].replace(/\[\[([^\]|]*\|)?([^\]]+)\]\]/g, '$2').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`=]/g, '') });
   }
   return out;
 }
@@ -1833,8 +1844,15 @@ function renderOutline() {
   const o = $('#outline'); if (!S.cur) { o.innerHTML = ''; return; }
   const hs = headingsOf(S.cur.text);
   if (!hs.length) { o.innerHTML = '<div class="empty-note">No headings</div>'; return; }
-  const min = Math.min(...hs.map(h => h.level));
-  o.innerHTML = hs.map(h => `<div class="outline-item" style="padding-left:${6 + (h.level - min) * 14}px" data-sub="${esc(h.text)}">${esc(h.text)}</div>`).join('');
+  const min = Math.min(...hs.map(h => h.level)), folded = new Set(getFolds());
+  let hideBelow = 0;   // while > 0, hide the headings up to the next one of this level or higher
+  o.innerHTML = hs.map((h, i) => {
+    if (hideBelow && h.level <= hideBelow) hideBelow = 0;
+    const parent = hs[i + 1]?.level > h.level, can = parent || h.hasText, on = can && folded.has(h.key), hidden = !!hideBelow;
+    if (on && !hidden) hideBelow = h.level;
+    return `<div class="outline-item${parent ? ' parent' : ''}${on ? ' folded' : ''}" style="padding-left:${20 + (h.level - min) * 14}px" data-sub="${esc(h.text)}" data-key="${esc(h.key)}"${hidden ? ' hidden' : ''}>`
+      + (can ? `<span class="ol-toggle" title="${on ? 'Expand' : 'Collapse'} section">${FOLD_SVG}</span>` : '') + `${esc(h.text)}</div>`;
+  }).join('');
 }
 
 /* ---------- comments: how they're saved ----------
@@ -2825,7 +2843,7 @@ function init() {
       '-',
       ...Object.entries(SORTS).map(([k, [label]]) => ({ label: 'Sort: ' + label, checked: S.sort === k, action: () => { S.sort = k; localStorage.setItem('mdv.sort', k); renderTree(); } })),
       '-',
-      { label: 'Collapse all headings in this note', action: () => { if (!S.cur) return; if (S.mode === 'read') { setFolds([]); ED.foldAll(true); renderView(); } else ED.foldAll(true); } },
+      { label: 'Collapse all headings in this note', action: () => { if (!S.cur) return; if (S.mode === 'read') { ED.setFolds([]); ED.foldAll(true); renderView(); } else ED.foldAll(true); } },
       { label: 'Expand all headings in this note', action: () => { if (!S.cur) return; ED.foldAll(false); setFolds([]); if (S.mode === 'read') renderView(); } },
       '-',
       { label: 'Collapse all folders', action: () => { S.expanded.clear(); saveExpanded(); renderTree(); } },
@@ -2947,8 +2965,10 @@ function init() {
   $('#search-results').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
   $('#search-results').addEventListener('auxclick', e => { const r = e.target.closest('.search-result'); if (r && e.button === 1) openPath(r.dataset.path, { newTab: true }); });
 
+  $('#outline').addEventListener('mousedown', e => { if (e.target.closest('.ol-toggle')) e.preventDefault(); });   // keep the cursor in the note
   $('#outline').addEventListener('click', e => {
     const r = e.target.closest('.outline-item'); if (!r) return;
+    if (e.target.closest('.ol-toggle')) { if (S.mode === 'read') addReadingFolds.toggle(r.dataset.key); else ED.toggleFold(r.dataset.key); return; }
     if (S.mode === 'read') return scrollToHeading(r.dataset.sub);
     const idx = [...$('#outline').children].indexOf(r); let n = -1, pos = 0, fence = false;
     for (const l of S.cur.text.split('\n')) {   // the idx-th heading (same rules as headingsOf)

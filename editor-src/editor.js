@@ -689,10 +689,11 @@ function buildToggles(state) {
   }
   return Decoration.set(decos, true);
 }
-const isFoldChange = tr => tr.effects.some(e => e.is(foldEffect) || e.is(unfoldEffect));
+// not only by the fold effects: CodeMirror also expands a section when the cursor moves into it, and an edit can rename its heading
+const foldsChanged = u => foldedRanges(u.startState) !== foldedRanges(u.state);
 const foldToggleField = StateField.define({
   create: buildToggles,
-  update(v, tr) { return tr.docChanged || isFoldChange(tr) || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? buildToggles(tr.state) : v; },
+  update(v, tr) { return tr.docChanged || foldsChanged(tr) || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? buildToggles(tr.state) : v; },
   provide: f => EditorView.decorations.from(f),
 });
 // headings are saved by level and text (and which occurrence, for repeated headings). The text drops Markdown
@@ -719,7 +720,7 @@ const folding = [
     foldedRanges(tr.state).between(0, tr.state.doc.length, (a, b) => { if (tr.selection.ranges.some(r => r.head > a && r.head < b)) effects.push(unfoldEffect.of({ from: a, to: b })); });
     return effects.length ? { effects } : null;
   }),
-  EditorView.updateListener.of(u => { if (H.setFolds && u.transactions.some(isFoldChange)) H.setFolds(foldedKeys(u.state)); }),
+  EditorView.updateListener.of(u => { if (H.setFolds && foldsChanged(u)) H.setFolds(foldedKeys(u.state)); }),
 ];
 
 /* ---------------- comments ----------------
@@ -1288,6 +1289,8 @@ export function createEditor(parent, hooks) {
       }
       if (effects.length) view.dispatch({ effects });
     },
+    /** collapse or expand one heading (a key from getFolds) */
+    toggleFold(key) { const f = headingKeys(view.state).find(x => x.key === key); return !!f && toggleSection(view, f.h.from); },
     /** collapse or expand every section (true / false) */
     foldAll(on) {
       const { state } = view;

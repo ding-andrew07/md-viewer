@@ -54,9 +54,10 @@ Notes open in **Live Preview**, as in Obsidian: they look rendered, and you edit
 - The gear has **Source mode** if you'd rather see plain Markdown everywhere while editing.
 - **Ctrl+F** opens a small find box at the top right of the note. Enter goes to the next match and Shift+Enter to the previous one, **Aa** matches case, the arrow on the left opens *Replace*, and Esc closes it. Ctrl+Z undoes. It works in Reading view too, without *Replace*.
 - **Collapse a heading** like in Word: hover a heading and click the arrow to its left. Everything under it is hidden, up to the next heading of the same or a higher level, so collapsing an H1 also hides its H2s. Click the arrow or the **…** to expand it again.
+  - The arrows in the **Outline** on the right do the same: the section is collapsed in the note, and its smaller headings are hidden in the outline.
   - It works in Reading view too. Each note remembers which headings are collapsed.
   - Ctrl+Shift+[ collapses the heading the cursor is on, and Ctrl+Shift+] expands it. Ctrl+Alt+[ and Ctrl+Alt+] collapse or expand them all, as do *Collapse/Expand all headings in this note* in the gear menu.
-  - Moving into a collapsed section, for example with Find or the outline, expands it.
+  - Moving into a collapsed section, for example with Find or a link to a heading in it, expands it.
 - **Paste an image** (for example a screenshot from Win+Shift+S), or drag an image file into a note. It's saved to the note's Attachments folder and embedded where your cursor is. The Attachments folder used is the nearest one in the note's folder or a folder above it. If there's none, a new `Attachments` folder is made next to the note. The picture button in the formatting bar inserts one from a file.
 - **Pictures**: click one to select it, then drag a corner to resize it. Double-click a corner to go back to its original size.
   - Right-click a picture to set its width, align it left, centre or right, copy it, open it, describe it (alt text) or remove it. Delete and Backspace remove it too. The file stays in the Attachments folder.
@@ -151,7 +152,7 @@ Comment on any text in a note, as in Google Docs.
 ## Notes support
 - `[[wikilinks]]` (by name anywhere in the folder, as in Obsidian), image, PDF and note embeds.
 - Properties, callouts, math (needs internet for KaTeX), tables, highlights, tags and clickable checkboxes.
-- Outline tab on the right: click a heading to jump to it.
+- Outline tab on the right: click a heading to jump to it, or the arrow next to it to collapse or expand it.
 - New, renamed and deleted files show up when you switch back to the window. Changes to the open note show up by themselves (see [Saving](#saving)).
 
 ## Safety
