@@ -100,6 +100,7 @@ Comment on any text in a note, as in Google Docs.
   - Word documents are shown as pages, with their formatting, tables, images, headers and footers. The preview is read-only. To edit, double-click the file to open it in Word. Older .doc files can't be previewed.
 - **Double-click any non-note file** to open it in its default Windows app, just like in File Explorer.
 - **Right-click** a file or folder for these options: open in default app, show in File Explorer, rename, new note or folder, copy path, and delete. Delete sends things to the Recycle Bin.
+- A thin line runs down from each open folder along everything in it. It's brighter for the folder of the note you have open, and for the one you point at.
 - **Drag and drop** files and folders to move them.
 - **Select several items**: Ctrl+click adds or removes one, Shift+click selects a range, and Ctrl+A selects everything shown. Esc clears the selection. Dragging any selected item moves them all. Right-click the selection to move or delete it in one go.
 - **Move to…** (Ctrl+Shift+M, or right-click) opens a list of folders. Type to filter it, then press Enter. It moves the selection, or the open file if nothing is selected.

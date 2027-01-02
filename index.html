@@ -85,7 +85,9 @@ body.no-right #right,body.no-left #left,body.no-left #resizer{display:none}
 .tree-item.other .label{color:#8d8d8d}
 .tree-item.other:hover .label,.tree-item.other.active .label{color:var(--text)}
 .ext-badge{flex:none;font-size:9.5px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;color:var(--faint);background:var(--bg3);border-radius:3px;padding:0 4px;line-height:15px}
-.tree-children{margin-left:15px;border-left:1px solid #343434;padding-left:3px}
+/* a line runs down from each open folder's arrow along what's in it. It's brighter for the folder of the open note and the one you point at. */
+.tree-children{margin-left:15px;border-left:1px solid rgba(255,255,255,.14);padding-left:3px;transition:border-color .12s}
+.tree-children:has(> .tree-item.active,> .tree-item:hover,> .tree-group-body > .tree-item.active,> .tree-group-body > .tree-item:hover){border-left-color:rgba(255,255,255,.42)}
 /* other folders: each in its own section below the main folder, set off by a thin line */
 .other-root{border-top:1px solid var(--border);margin-top:12px;padding-top:8px}
 .tree-item.other-head{font-weight:600}
